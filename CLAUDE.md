@@ -88,6 +88,9 @@ Behavior:
      header collisions (`mv_pred.h`);
    - one object per `.cpp` (COFF cannot merge multiple TUs);
    - assembly disabled (portable C/C++ path).
+8. x86 CABAC inline asm is disabled in source for Win64; native H.264/HEVC
+   decoding crashes in `get_cabac_inline_x86` otherwise. Details and validation:
+   `tests/goffmpeg/BUG_FIXED.md`.
 
 ## Validation after changes
 
@@ -110,6 +113,17 @@ Additionally compile and run a small C check that calls
 - Do not commit `zig-out/`, `zig-pkg/`, `.zig-cache/`, `tools/ffdeps.exe`, or
   large downloaded dependency trees unless explicitly asked.
 - Keep `BUILD.md` up to date when build behavior or error handling changes.
+
+## Consumer test (purego)
+
+```powershell
+cd tests/goffmpeg
+go build -o ffmpegtest.exe ./cmd/ffmpegtest
+.\ffmpegtest.exe -mode all -log-level 24
+```
+
+Compresses an MP4 (H.264/HEVC decode + libopenh264 encode, AAC remux) and a JPEG.
+Output: `tests/output`. Bug history: `tests/goffmpeg/BUG_FIXED.md`.
 
 ## Pointers
 

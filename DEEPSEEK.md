@@ -150,6 +150,9 @@ go build -o ffdeps.exe ./cli
    - 每个 `.cpp` 单独生成 object，因为 COFF 不支持把多个翻译单元合并进
      一个 object；
    - 关闭汇编（不定义 `X86_ASM`），使用可移植的 C/C++ 回退实现。
+8. Win64 构建下已禁用 x86 CABAC 内联汇编，否则原生 H.264/HEVC 解码会在
+   `get_cabac_inline_x86` 崩溃。详见 `tests/goffmpeg/BUG_FIXED.md`；不要在没有
+   运行 purego/C 解码测试的情况下重新启用。
 
 ---
 
@@ -183,6 +186,19 @@ int main(void) {
 ```
 
 完整编译/运行命令见 `BUILD.md` 第 7 节。
+
+### purego 调用测试
+
+`tests/goffmpeg` 通过 purego 从 Go 调用 DLL，压缩 MP4 与 JPEG：
+
+```powershell
+cd tests/goffmpeg
+go build -o ffmpegtest.exe ./cmd/ffmpegtest
+.\ffmpegtest.exe -mode all -log-level 24
+```
+
+视频：H.264/HEVC 解码 + libopenh264 编码，AAC 音轨 remux；图片：mjpeg。
+输出到 `tests/output`。解码器崩溃的定位与修复见 `tests/goffmpeg/BUG_FIXED.md`。
 
 ---
 

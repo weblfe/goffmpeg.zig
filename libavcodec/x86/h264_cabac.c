@@ -31,7 +31,9 @@
 #include "libavcodec/cabac.h"
 #include "cabac.h"
 
-#if HAVE_INLINE_ASM
+/* Win64 构建下该内联汇编不可用，将本编译单元置空。 */
+/* Disabled for the Win64 build: see cabac_functions.h. */
+#if 0 && HAVE_INLINE_ASM
 
 #if ARCH_X86_64
 #define REG64 "r"

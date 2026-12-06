@@ -45,7 +45,17 @@
 #if ARCH_ARM
 #   include "arm/cabac.h"
 #endif
-#if ARCH_X86
+/*
+ * 本仓库的 Zig/Clang Win64 构建中，x86 CABAC 内联汇编会破坏解码器状态
+ * （原生 H.264/HEVC 解码在 avcodec_send_packet 中崩溃，崩溃点位于
+ * libavcodec/x86/cabac.h 的 get_cabac_inline_x86）。
+ * 这里不启用 x86 版本，改用本文件后面的纯 C 实现。
+ *
+ * The x86 CABAC inline asm is miscompiled for this Win64 build and crashes
+ * native H.264/HEVC decoding. Skip the x86 include and use the C fallback
+ * defined below.
+ */
+#if ARCH_X86 && 0
 #   include "x86/cabac.h"
 #endif
 #if ARCH_MIPS

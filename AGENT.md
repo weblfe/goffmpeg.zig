@@ -154,6 +154,10 @@ Do not break these when touching the build:
    - one `addObject` per `.cpp` because COFF cannot merge several translation
      units into one object;
    - assembly is disabled (no `X86_ASM`), using portable C/C++ fallbacks.
+8. x86 CABAC inline asm is disabled for this Win64 build. Native H.264/HEVC
+   decoding crashes inside `get_cabac_inline_x86` otherwise. See
+   `tests/goffmpeg/BUG_FIXED.md`; do not re-enable it without running the
+   purego/C decoder tests.
 
 ---
 
@@ -187,6 +191,20 @@ int main(void) {
 ```
 
 See `BUILD.md` §7 for the exact compile/run commands.
+
+### purego consumer test
+
+`tests/goffmpeg` calls the DLL from Go via `github.com/ebitengine/purego`:
+
+```powershell
+cd tests/goffmpeg
+go build -o ffmpegtest.exe ./cmd/ffmpegtest
+.\ffmpegtest.exe -mode all -log-level 24
+```
+
+It compresses an MP4 (video H.264/HEVC decode + libopenh264 encode, audio remux)
+and a JPEG (mjpeg decode/encode), writing to `tests/output`. See
+`tests/goffmpeg/BUG_FIXED.md` for the decoder bug, root cause and fix.
 
 ---
 
