@@ -189,3 +189,33 @@ go build -o ffmpegtest.exe ./cmd/ffmpegtest
 - 若 Windows Defender 拦截新生成的 `configurer.exe` / `go-build` 临时 exe，
   可在项目目录内 `go build -o ffmpegtest.exe` 后运行，或为工作目录添加
   Defender 排除项。
+
+---
+
+## 6. 当前 ffmpeg.dll 的功能边界（非 Bug）与改造方案
+
+以下是本 DLL **已支持 / 未启用** 的能力，属于编译配置问题而非缺陷：
+
+| 能力 | 现状 | 说明 |
+| --- | --- | --- |
+| H.264 编码 | ✅ `libopenh264` | 本仓库已集成，测试即用它 |
+| H.264 / HEVC 解码 | ✅ 原生解码器 | 修复 CABAC 后正常 |
+| JPEG / PNG 解码 | ✅ | MJPEG / PNG 解码器已启用 |
+| 图片编码 | ✅ `mjpeg` | 直接写 JPEG 字节；未启用 `png` 编码器 |
+| HEVC(H.265) 编码 | ❌ 未启用 | 需要 libx265；当前链接仅 openh264 |
+| AAC 编码 | ❌ 未启用 | 测试采用音频 remux，不重新编码 |
+| 封装格式 | ✅ MP4 (mov/mp4 muxer) | 其它 muxer 可按需在 `build.zig` 中启用 |
+
+若确实需要 HEVC 编码，改造方案（沿用本次流程）：
+
+1. 从 `main` 新建功能分支，例如 `feat/libx265-encoder`；
+2. 参考 `deps/openh264.tar.gz` 的做法，为 x265 源码制作 Zig 包
+   （`deps/x265.tar.gz` + `build.zig`），在 `build.zig.zon` 注册依赖；
+3. 在 `build.zig` 中启用 `.CONFIG_LIBX265 = true`、放开
+   `libavcodec/libx265.c`，并在 `codec_list.c` 注册 `ff_libx265_encoder`；
+4. 重新生成配置并构建，注意 x265 依赖 C++ 运行时与汇编，可能需要
+   关闭其 asm 或调整为 C 回退（与 openh264 打包思路一致）；
+5. 通过 `tests/goffmpeg` 增加 `-encoder libx265` 用例验证压缩效果；
+6. 验证通过并更新本文档后，再把分支合并回 `main`。
+
+> 同理，若要 AAC 编码，可启用 FFmpeg 原生 `aac` 编码器并去掉 remux 分支。
