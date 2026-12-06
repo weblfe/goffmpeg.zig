@@ -20,8 +20,8 @@
 
 ```powershell
 cd tests/goffmpeg
-go build -o ffmpegtest.exe ./cmd/ffmpegtest
-.\ffmpegtest.exe -mode image -log-level 24
+go build -o goffmpeg.exe ./cmd/goffmpeg
+.\goffmpeg.exe -mode image -log-level 24
 ```
 
 ```
@@ -35,7 +35,7 @@ codec      : mjpeg -> mjpeg (q=8)
 ### 1.2 MP4 压缩（HEVC 输入，修复后）
 
 ```powershell
-.\ffmpegtest.exe -mode video -log-level 24
+.\goffmpeg.exe -mode video -log-level 24
 ```
 
 ```
@@ -53,7 +53,7 @@ encoder    : libopenh264
 ### 1.3 MP4 压缩（H.264 输入，10.6 MiB）
 
 ```powershell
-.\ffmpegtest.exe -mode video -video "...\214f176e02f6867e825f380c1dbac937.mp4"
+.\goffmpeg.exe -mode video -video "...\214f176e02f6867e825f380c1dbac937.mp4"
 ```
 
 ```
@@ -173,8 +173,8 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=Debug --prefix zig-out/debug
 
 # Go 测试
 cd tests/goffmpeg
-go build -o ffmpegtest.exe ./cmd/ffmpegtest
-.\ffmpegtest.exe -mode all -log-level 24
+go build -o goffmpeg.exe ./cmd/goffmpeg
+.\goffmpeg.exe -mode all -log-level 24
 ```
 
 ---
@@ -187,7 +187,7 @@ go build -o ffmpegtest.exe ./cmd/ffmpegtest
   `layout/probe.c`，对应本仓库 FFmpeg 9.0.1 构建；升级 FFmpeg 后需重新运行
   probe 并更新 `internal/ffmpeg/abi.go`。
 - 若 Windows Defender 拦截新生成的 `configurer.exe` / `go-build` 临时 exe，
-  可在项目目录内 `go build -o ffmpegtest.exe` 后运行，或为工作目录添加
+  可在项目目录内 `go build -o goffmpeg.exe` 后运行，或为工作目录添加
   Defender 排除项。
 
 ---
@@ -228,8 +228,8 @@ go build -o ffmpegtest.exe ./cmd/ffmpegtest
 
 ```powershell
 cd tests/goffmpeg
-go build -o ffmpegtest.exe ./cmd/ffmpegtest
-.\ffmpegtest.exe -mode image
+go build -o goffmpeg.exe ./cmd/goffmpeg
+.\goffmpeg.exe -mode image
 ```
 
 | 用例 | 输入 | 输出 | 压缩率 | 编码器 |
