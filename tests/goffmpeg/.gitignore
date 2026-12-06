@@ -1,6 +1,7 @@
 # Go 构建产物 / Go build artifacts
 /ffmpegtest.exe
 /ffmpegtest
+/ffmpegtest_linux
 /layout/*.exe
 /layout/*.pdb
 *.pdb
