@@ -3,7 +3,6 @@ package ffmpeg
 import (
 	"bytes"
 	"fmt"
-	"syscall"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -18,7 +17,7 @@ import (
 // actual calls; the standard library syscall package is used for LoadLibrary /
 // GetProcAddress because purego does not expose Dlopen/Dlsym on Windows.
 type API struct {
-	handle syscall.Handle
+	handle libHandle
 
 	// 诊断 / diagnostics
 	VersionInfo  func() string
@@ -77,9 +76,9 @@ type API struct {
 // Open 加载 ffmpeg.dll 并解析所需符号。
 // Open loads ffmpeg.dll and resolves every symbol used by this package.
 func Open(path string) (*API, error) {
-	h, err := syscall.LoadLibrary(path)
+	h, err := openLibrary(path)
 	if err != nil {
-		return nil, fmt.Errorf("LoadLibrary(%s): %w", path, err)
+		return nil, fmt.Errorf("load %s: %w", path, err)
 	}
 
 	a := &API{handle: h}
@@ -136,10 +135,10 @@ func Open(path string) (*API, error) {
 	}
 
 	for _, b := range binds {
-		addr, err := syscall.GetProcAddress(h, b.name)
+		addr, err := lookupSymbol(h, b.name)
 		if err != nil {
-			syscall.FreeLibrary(h)
-			return nil, fmt.Errorf("GetProcAddress(%s): %w", b.name, err)
+			closeLibrary(h)
+			return nil, fmt.Errorf("symbol %s: %w", b.name, err)
 		}
 		purego.RegisterFunc(b.fn, addr)
 	}
@@ -150,7 +149,7 @@ func Open(path string) (*API, error) {
 // Close releases the DLL handle.
 func (a *API) Close() {
 	if a != nil && a.handle != 0 {
-		syscall.FreeLibrary(a.handle)
+		closeLibrary(a.handle)
 		a.handle = 0
 	}
 }

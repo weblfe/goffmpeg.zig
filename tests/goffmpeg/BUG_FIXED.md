@@ -219,3 +219,146 @@ go build -o ffmpegtest.exe ./cmd/ffmpegtest
 6. 验证通过并更新本文档后，再把分支合并回 `main`。
 
 > 同理，若要 AAC 编码，可启用 FFmpeg 原生 `aac` 编码器并去掉 remux 分支。
+
+---
+
+## 7. 图片压缩：PNG → PNG、JPEG → JPEG
+
+### 7.1 测试结果
+
+```powershell
+cd tests/goffmpeg
+go build -o ffmpegtest.exe ./cmd/ffmpegtest
+.\ffmpegtest.exe -mode image
+```
+
+| 用例 | 输入 | 输出 | 压缩率 | 编码器 |
+| --- | --- | --- | --- | --- |
+| JPEG → JPEG | 19.1 KiB | 13.6 KiB | 71.4% | `mjpeg` (q=8) |
+| PNG → PNG | 222.3 KiB | 120.3 KiB | 54.1% | `png` (level=9) |
+
+说明：
+
+- 素材目录 `E:\xwechat_files\wxid_l5g4zn4alra612_df59\msg\video\2026-12`
+  只有 `.jpg` 与 `.mp4`，没有 PNG。测试程序在缺少 PNG 时用 **Go 标准库**
+  （`image/jpeg` + `image/png`）从最小的 JPEG 生成
+  `tests/output/generated_input.png`，作为独立的 PNG 输入。
+- 输出 PNG 魔数为 `89 50 4E 47 0D 0A 1A 0A`，可被再次完整解码；
+  二次压缩仍为 120.3 KiB（100.0%），符合 PNG 无损幂等预期。
+- 控制台出现的 `deprecated pixel format used` 是 swscale 对
+  `YUVJ420P` 的提示，JPEG 路径原本就有，不影响结果。
+
+### 7.2 问题与修复
+
+**问题**：原 `CompressImage` 固定使用 `mjpeg` 编码器，并且固定输出
+`YUVJ420P` 像素格式。PNG 输入会被转成 JPEG 输出；即使改用 `png` 编码器，
+`YUVJ420P` 也不是 PNG 支持的格式，会打开失败。
+
+**修复**（`tests/goffmpeg`）：
+
+| 文件 | 修改 |
+| --- | --- |
+| `internal/ffmpeg/image.go` | 按输入魔数选择编码器：JPEG→`mjpeg`，PNG→`png`；PNG 输出 `RGB24`，源图带 alpha 时用 `RGBA`；通过 `av_opt_set_int(encCtx, "compression_level", 0..9)` 设置 zlib 级别 |
+| `internal/ffmpeg/abi.go` | 补充 `AVPixFmtRGB24`、`AVPixFmtRGBA`、`PAL8`、`ARGB/ABGR/BGRA` 常量 |
+| `cmd/ffmpegtest/main.go` | `-mode image` 同时跑 JPEG 与 PNG；输出扩展名跟随输入；新增 `-png-level`（默认 9）；无 PNG 素材时用 Go 标准库生成输入 |
+
+PNG 编码参数：
+
+```text
+width/height/pix_fmt(RGB24|RGBA)/time_base/framerate
+compression_level = 0..9（默认 9）
+```
+
+### 7.3 ffmpeg.dll 能力核查：PNG 无需改造主项目
+
+当前 `build.zig` 已启用以下能力，PNG/GIF 压缩可以直接使用：
+
+| 配置 / 源文件 | 状态 |
+| --- | --- |
+| `CONFIG_ZLIB` | ✅ true |
+| `CONFIG_PNG_DECODER` / `CONFIG_PNG_ENCODER` | ✅ true |
+| `libavcodec/pngdec.c` / `pngenc.c` | ✅ 已编译 |
+| `CONFIG_GIF_DECODER` / `CONFIG_GIF_ENCODER` | ✅ true |
+| `CONFIG_WEBP_DECODER` | ✅ true（仅解码） |
+| `codec_list.c` 注册 | ✅ `ff_png_encoder`、`ff_gif_encoder`、`ff_webp_decoder` 等 |
+
+因此 **PNG → PNG 不需要修改主项目编译方案**。
+
+当前唯一缺失的是 WebP **编码**：`libavcodec/libwebpenc*.c` 处于注释状态，
+也没有引入 `libwebp` 依赖。若后续需要 WebP 压缩，方案如下（沿用功能分支
+流程，完成并验证后才合并回 `main`）：
+
+1. 新建分支 `feat/libwebp-encoder`；
+2. 参考 `deps/openh264.tar.gz` 制作 `deps/libwebp.tar.gz` Zig 包，并在
+   `build.zig.zon` 注册依赖；
+3. `build.zig` 启用 `CONFIG_LIBWEBP` / `CONFIG_LIBWEBP_ANIM`，放开
+   `libavcodec/libwebpenc.c`、`libwebpenc_common.c`、`libwebpenc_animencoder.c`；
+4. 在 `libavcodec/codec_list.c` 注册 `ff_libwebp_encoder` /
+   `ff_libwebp_anim_encoder`；
+5. 在 `tests/goffmpeg` 增加 `-format webp` 用例，验证有损/无损与动画；
+6. 构建 ReleaseFast + Debug 均通过后，再合并回 `main`。
+
+GIF 编码器已经存在，若需要 GIF 压缩测试，只需在测试程序增加 `.gif`
+分支和对应的 muxer 封装，无需改主项目。
+
+---
+
+## 8. 跨平台编译与实际调用
+
+### 8.1 产物
+
+| 平台 | 动态库 | 静态库 | 可执行文件 |
+| --- | --- | --- | --- |
+| Windows x86_64 | `ffmpeg.dll` + `ffmpeg.lib` | `ffmpeg_static.lib` | `show_metadata_{c,static,zig}.exe` |
+| Linux x86_64 | `libffmpeg.so` | `libffmpeg_static.a` | `show_metadata_{c,static,zig}` |
+| macOS aarch64 / x86_64 | `libffmpeg.dylib` | `libffmpeg_static.a` | `show_metadata_{c,static,zig}` |
+
+### 8.2 修复的跨平台问题
+
+1. **ELF 共享库 asm 重定位**
+   `R_X86_64_PC32 cannot be used against symbol ...`。
+   新增 `ffmpeg.map` 版本脚本，把内部符号设为 local，只导出
+   `av*` / `sws_*` / `swr_*` / `pp_*`（等价 `-Wl,-Bsymbolic`）。
+2. **内联汇编 32S 重定位**
+   `R_X86_64_32S cannot be used against local symbol`。
+   `libavutil/x86/asm.h` 依赖 `defined(PIC)`；build.zig 非 Windows 下补充
+   `-DPIC=1`。
+3. **aarch64/arm `___real_avcodec_*` 未定义**
+   `neontest.c` 只在 `--enable-neon-clobber-test` 时使用，且需要 `--wrap`
+   链接参数，已从源列表禁用。
+4. **测试程序的动态加载**
+   `internal/ffmpeg/api.go` 拆出平台实现：
+   - Windows：`syscall.LoadLibrary/GetProcAddress`
+   - Linux/macOS：`purego.Dlopen/Dlsym/Dlclose`
+
+   这样 `tests/goffmpeg` 可以在 Windows 与 Linux/macOS 上编译运行。
+
+### 8.3 实际调用结果
+
+Windows（原生）：
+
+```
+视频: 426.4 KiB -> 357.9 KiB (83.9%)，HEVC 解码 + libopenh264 编码，音频 remux
+JPEG: 19.1 KiB -> 13.6 KiB (71.4%)
+PNG : 222.3 KiB -> 120.3 KiB (54.1%)
+```
+
+Linux x86_64（WSL Ubuntu，直接运行交叉编译产物）：
+
+```
+视频: 426.4 KiB -> 357.9 KiB (83.9%)
+JPEG: 19.1 KiB -> 13.6 KiB (71.4%)
+PNG : 222.3 KiB -> 120.3 KiB (54.1%)
+```
+
+Linux 的 `show_metadata_c`（动态链接）与 `show_metadata_static`（静态链接）
+均能正常读取 MP4 元数据。macOS 产物因当前环境无法执行 Mach-O，仅做交叉
+编译验证。
+
+### 8.4 说明：ffmpeg CLI
+
+本仓库（`allyourcodebase/ffmpeg`）只包含 `libav*` 库与 `doc/examples`，
+**不包含上游 `fftools/`（ffmpeg/ffprobe 命令行）**。因此当前产出的可执行
+文件是 `show_metadata_*`，实际压缩调用由 `tests/goffmpeg` 完成。若需要
+官方 `ffmpeg` 命令行，需要额外引入上游 `fftools/` 源码并接入 build.zig，
+属于独立功能，不在本次 C 代码兼容修复范围内。

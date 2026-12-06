@@ -2,6 +2,7 @@ package deps
 
 import (
 	"context"
+	"crypto/sha1"
 	"fmt"
 	"net/http"
 	"os"
@@ -22,6 +23,15 @@ type engine struct {
 	fetched int
 	skipped int
 	rewrote int
+
+	// canonical 记录“同一来源”的依赖统一放在哪个目录；destUsed 记录已被占用
+	// 的目录。Zig 会把同名同版本但路径不同的 path 依赖视为 hash 冲突，因此
+	// 所有清单必须指向完全相同的目录。
+	//
+	// canonical maps an origin to one canonical directory; destUsed guards
+	// collisions. Zig rejects same-name/version path deps at different paths.
+	canonical map[string]string
+	destUsed  map[string]bool
 }
 
 // Fetch 是工具的入口：从根 build.zig.zon 开始，递归地把所有网络依赖本地化。
@@ -52,11 +62,13 @@ func Fetch(ctx context.Context, opt Options) error {
 	}
 
 	e := &engine{
-		opt:     opt,
-		st:      st,
-		client:  client,
-		visited: map[string]bool{},
-		queue:   []string{opt.ZonPath()},
+		opt:       opt,
+		st:        st,
+		client:    client,
+		visited:   map[string]bool{},
+		queue:     []string{opt.ZonPath()},
+		canonical: map[string]string{},
+		destUsed:  map[string]bool{},
 	}
 	if err := e.run(ctx); err != nil {
 		return err
@@ -101,6 +113,69 @@ func (e *engine) run(ctx context.Context) error {
 	return nil
 }
 
+// originKey 唯一标识一个依赖来源（名字 + 原始地址）。
+// originKey identifies a dependency origin (name + original URL).
+func originKey(name, origin string) string {
+	return name + "\x00" + origin
+}
+
+// originShort 返回来源地址的短哈希，用于生成不冲突的目录后缀。
+// originShort returns a short hash of the origin for collision-free suffixes.
+func originShort(origin string) string {
+	sum := sha1.Sum([]byte(origin))
+	return fmt.Sprintf("%x", sum[:6])
+}
+
+// canonicalDest 返回依赖在项目根 deps/ 下的规范目录。
+//
+// 同一来源永远映射到同一个目录；不同来源即使依赖名相同也会加哈希后缀，
+// 避免 Zig 因“同名同版本不同路径”报 contradictory hash。
+//
+// canonicalDest returns the canonical directory under the project-level deps/.
+// One origin always maps to one directory; name collisions get a hash suffix.
+func (e *engine) canonicalDest(name, origin string, allowReuse bool) string {
+	key := originKey(name, origin)
+	if p, ok := e.canonical[key]; ok {
+		return p
+	}
+
+	depsRoot := filepath.Join(e.opt.Root, filepath.FromSlash(e.opt.DepsDir))
+	candidate := filepath.Join(depsRoot, name)
+	relCandidate := filepath.ToSlash(filepath.Join(e.opt.DepsDir, name))
+
+	// 只有根清单可以复用上次运行留下的目录；嵌套清单里的同名依赖往往
+	// 是完全不同的包（例如包装包与上游源码），不能复用。
+	//
+	// Only the root manifest may reuse previous directories; nested deps with the
+	// same name are often different packages (wrapper vs upstream source).
+	reusable := false
+	if allowReuse {
+		if ms := e.st.Manifests[filepath.ToSlash(e.opt.ZonName)]; ms != nil {
+			if sd := ms.Dependencies[name]; sd != nil && sd.LocalPath == relCandidate {
+				reusable = true
+			}
+		}
+	}
+
+	if !reusable && (e.destUsed[candidate] || dirNonEmpty(candidate)) {
+		candidate = filepath.Join(depsRoot, name+"-"+originShort(origin))
+	}
+
+	e.canonical[key] = candidate
+	e.destUsed[candidate] = true
+	return candidate
+}
+
+// depRel 计算从清单目录到依赖目录的相对路径（正斜杠）。
+// depRel computes the dependency path relative to a manifest directory.
+func depRel(manifestDir, dest string) string {
+	rel, err := filepath.Rel(manifestDir, dest)
+	if err != nil {
+		return filepath.ToSlash(dest)
+	}
+	return filepath.ToSlash(rel)
+}
+
 // processManifest 解析并改写单个清单。
 // processManifest parses and rewrites a single manifest.
 func (e *engine) processManifest(ctx context.Context, abs string) error {
@@ -131,6 +206,7 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 	ms := e.st.Manifest(relManifest)
 	edits := make([]zon.Edit, 0, len(depsStruct.Fields)*2)
 	manifestDir := filepath.Dir(abs)
+	isRootManifest := relManifest == filepath.ToSlash(e.opt.ZonName)
 
 	for _, f := range depsStruct.Fields {
 		info, err := inspectDep(doc, f)
@@ -143,16 +219,41 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 		if info.Path != "" {
 			target := filepath.Join(manifestDir, filepath.FromSlash(info.Path))
 			inside := withinRoot(e.opt.Root, target)
+			if inside {
+				patchLegacyZigApis(target, e.opt.Logger)
+			}
 
-			// -force 时，如果状态里有原始 git URL，则重新克隆。
-			// With -force, re-clone when the state still knows the original URL.
-			if sd := ms.Dependencies[f.Name]; sd != nil && sd.Kind == "git" && e.opt.Force && inside {
-				if repo, ref, err := parseGitURL(sd.OriginalURL); err == nil {
-					if e.opt.DryRun {
-						e.opt.Logger.Printf("[dry-run] would re-clone %s -> %s", repo, sd.PathFromRoot)
-					} else if err := cloneGit(ctx, repo, ref, target, e.opt); err != nil {
-						return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+			// -force 时，如果状态里有原始地址，则重新获取。
+			// With -force, re-fetch when the state still knows the original URL.
+			if sd := ms.Dependencies[f.Name]; sd != nil && e.opt.Force && inside {
+				switch sd.Kind {
+				case "git":
+					if repo, ref, err := parseGitURL(sd.OriginalURL); err == nil {
+						if e.opt.DryRun {
+							e.opt.Logger.Printf("[dry-run] would re-clone %s -> %s", repo, sd.PathFromRoot)
+						} else if err := cloneGit(ctx, repo, ref, target, e.opt); err != nil {
+							return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+						}
 					}
+				case "archive":
+					if isHTTPURL(sd.OriginalURL) {
+						ext := archiveExt(sd.OriginalURL)
+						archivePath := target + ext
+						if e.opt.DryRun {
+							e.opt.Logger.Printf("[dry-run] would re-download %s -> %s", sd.OriginalURL, relSlash(e.opt.Root, archivePath))
+						} else {
+							if err := downloadFile(ctx, e.client, sd.OriginalURL, archivePath, true, e.opt.Logger, relSlash(e.opt.Root, archivePath)); err != nil {
+								return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+							}
+							if err := extractArchive(archivePath, target, true, e.opt.Logger, sd.PathFromRoot); err != nil {
+								return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+							}
+						}
+					}
+				}
+				// re-fetch 可能覆盖了 build.zig，重新应用兼容修正。
+				if inside && !e.opt.DryRun {
+					patchLegacyZigApis(target, e.opt.Logger)
 				}
 			}
 
@@ -176,8 +277,8 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 			}
 
-			dest := filepath.Join(manifestDir, filepath.FromSlash(e.opt.DepsDir), f.Name)
-			localRel := filepath.ToSlash(filepath.Join(e.opt.DepsDir, f.Name))
+			dest := e.canonicalDest(f.Name, info.URL, isRootManifest)
+			localRel := depRel(manifestDir, dest)
 			sd := &StateDep{
 				Kind:          "git",
 				OriginalURL:   info.URL,
@@ -204,6 +305,7 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 			if err := cloneGit(ctx, repo, ref, dest, e.opt); err != nil {
 				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 			}
+			patchLegacyZigApis(dest, e.opt.Logger)
 
 			// url -> path，并把值改成相对清单的 deps 目录。
 			// url -> path, pointing at the deps directory relative to this manifest.
@@ -224,10 +326,16 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 			}
 
 		case isHTTPURL(info.URL):
+			// 归档依赖：下载后解包成 deps/<name>，改写为 .path。
+			// 不能只改写成本地 tar.gz 路径，因为下级清单里的 .url 必须是
+			// 合法 URI（相对路径会报 invalid URI）。
+			//
+			// Archive deps are downloaded, extracted to deps/<name> and rewritten
+			// to .path; relative .url values are invalid in transitive manifests.
 			ext := archiveExt(info.URL)
-			fileName := f.Name + ext
-			dest := filepath.Join(manifestDir, filepath.FromSlash(e.opt.DepsDir), fileName)
-			localRel := filepath.ToSlash(filepath.Join(e.opt.DepsDir, fileName))
+			dest := e.canonicalDest(f.Name, info.URL, isRootManifest)
+			archivePath := dest + ext
+			localRel := depRel(manifestDir, dest)
 			sd := &StateDep{
 				Kind:          "archive",
 				OriginalURL:   info.URL,
@@ -248,25 +356,92 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 			if info.URLField == nil {
 				return fmt.Errorf("%s: dependency %q has no url field", relManifest, f.Name)
 			}
-			if err := downloadFile(ctx, e.client, info.URL, dest, e.opt.Force, e.opt.Logger, sd.PathFromRoot); err != nil {
+			if err := downloadFile(ctx, e.client, info.URL, archivePath, e.opt.Force, e.opt.Logger, relSlash(e.opt.Root, archivePath)); err != nil {
 				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 			}
+			if err := extractArchive(archivePath, dest, e.opt.Force, e.opt.Logger, sd.PathFromRoot); err != nil {
+				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+			}
+			patchLegacyZigApis(dest, e.opt.Logger)
+			if info.HashField == nil {
+				return fmt.Errorf("%s: dependency %q has no hash field", relManifest, f.Name)
+			}
+			edits = append(edits, doc.EditReplaceName(*info.URLField, "path"))
 			valueEdit, err := doc.EditReplaceString(*info.URLField, localRel)
 			if err != nil {
 				return err
 			}
 			edits = append(edits, valueEdit)
+			edits = append(edits, doc.EditRemoveField(string(data), *info.HashField))
+			if dirHasManifest(dest) {
+				e.queue = append(e.queue, filepath.Join(dest, "build.zig.zon"))
+			}
 
 		default:
-			// 已经是本地文件路径（如 deps/libmp3lame.tar.gz）。
-			// Already a local file path. With -force, re-download if the state
-			// still knows the original archive URL.
-			if sd := ms.Dependencies[f.Name]; sd != nil && sd.Kind == "archive" && e.opt.Force && isHTTPURL(sd.OriginalURL) {
-				dest := filepath.Join(manifestDir, filepath.FromSlash(info.URL))
-				if e.opt.DryRun {
-					e.opt.Logger.Printf("[dry-run] would re-download %s -> %s", sd.OriginalURL, dest)
-				} else if err := downloadFile(ctx, e.client, sd.OriginalURL, dest, true, e.opt.Logger, relSlash(e.opt.Root, dest)); err != nil {
-					return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+			// 本地归档（如 deps/openh264.tar.gz）：同样解包成 deps/<name>，
+			// 改写为 .path，保证下级清单不会出现非法相对 URL。
+			//
+			// A local archive path such as deps/openh264.tar.gz is extracted the
+			// same way so transitive manifests never contain a relative .url.
+			if info.URL != "" && !filepath.IsAbs(info.URL) && archiveKind(info.URL) != "" {
+				archivePath := filepath.Join(manifestDir, filepath.FromSlash(info.URL))
+				st, statErr := os.Stat(archivePath)
+				if statErr == nil && !st.IsDir() && withinRoot(e.opt.Root, archivePath) {
+					dest := e.canonicalDest(f.Name, "file:"+filepath.ToSlash(archivePath), isRootManifest)
+					localRel := depRel(manifestDir, dest)
+
+					if e.opt.DryRun {
+						e.opt.Logger.Printf("[dry-run] %s: local archive -> %s", f.Name, relSlash(e.opt.Root, dest))
+						e.fetched++
+						continue
+					}
+
+					// 若上一次本地化已记录远程原始地址，-force 时先重新下载。
+					// With -force, refresh the archive from the recorded remote URL.
+					sd := ms.Dependencies[f.Name]
+					if sd != nil && sd.Kind == "archive" && e.opt.Force && isHTTPURL(sd.OriginalURL) {
+						if err := downloadFile(ctx, e.client, sd.OriginalURL, archivePath, true, e.opt.Logger, relSlash(e.opt.Root, archivePath)); err != nil {
+							return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+						}
+					}
+					if err := extractArchive(archivePath, dest, e.opt.Force, e.opt.Logger, relSlash(e.opt.Root, dest)); err != nil {
+						return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+					}
+					patchLegacyZigApis(dest, e.opt.Logger)
+
+					// 已有状态时保留最早的原始条目，避免 restore 退化成再次
+					// 指向本地文件。
+					// Keep the earliest original entry so restore stays useful.
+					if sd == nil || sd.OriginalEntry == "" {
+						sd = &StateDep{
+							Kind:          "archive",
+							OriginalURL:   info.URL,
+							OriginalHash:  info.Hash,
+							OriginalEntry: info.Raw,
+							Lazy:          info.Lazy,
+						}
+					}
+					sd.LocalPath = localRel
+					sd.PathFromRoot = relSlash(e.opt.Root, dest)
+					ms.Dependencies[f.Name] = sd
+
+					if info.URLField == nil {
+						return fmt.Errorf("%s: dependency %q has no url field", relManifest, f.Name)
+					}
+					edits = append(edits, doc.EditReplaceName(*info.URLField, "path"))
+					valueEdit, err := doc.EditReplaceString(*info.URLField, localRel)
+					if err != nil {
+						return err
+					}
+					edits = append(edits, valueEdit)
+					if info.HashField != nil {
+						edits = append(edits, doc.EditRemoveField(string(data), *info.HashField))
+					}
+					if dirHasManifest(dest) {
+						e.queue = append(e.queue, filepath.Join(dest, "build.zig.zon"))
+					}
+					e.fetched++
+					continue
 				}
 			}
 			e.skipped++

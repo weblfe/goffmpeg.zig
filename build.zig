@@ -60,6 +60,19 @@ pub fn build(b: *std.Build) void {
         // not resolve the av_* API.
         lib.dll_export_fns = true;
     }
+    if (t.ofmt == .elf) {
+        // ELF 共享库需要把内部符号本地化，否则 x86 汇编的 PC32 重定位会
+        // 链接失败；效果等价于上游使用的 -Wl,-Bsymbolic。
+        // Localize internal symbols for ELF shared libraries so x86 assembly
+        // PC-relative relocations resolve (equivalent to -Wl,-Bsymbolic).
+        lib.setVersionScript(b.path("ffmpeg.map"));
+    }
+    if (!is_windows) {
+        // libavutil/x86/asm.h 用 `defined(PIC)` 选择 rip-relative 直接寻址；
+        // 上游 configure 在非 Windows 下会传 -DPIC，这里保持一致。
+        // x86 asm.h checks `defined(PIC)` for rip-relative symbol references.
+        lib.root_module.addCMacro("PIC", "1");
+    }
     lib.root_module.linkLibrary(libz_dep.artifact("z"));
     if (lazy_mbedtls_dep) |mbedtls_dep| lib.root_module.linkLibrary(mbedtls_dep.artifact("mbedtls"));
     if (lazy_openssl_dep) |openssl_dep| lib.root_module.linkLibrary(openssl_dep.artifact("openssl"));
@@ -3358,6 +3371,15 @@ pub fn build(b: *std.Build) void {
     lib.installConfigHeader(avconfig_h);
     for (headers) |h| lib.installHeader(b.path(h), h);
 
+    // 同一套源码再产出静态库，满足“动态库 + 静态库”双产物。
+    // Build a static variant from the same module for the static artifact.
+    const lib_static = b.addLibrary(.{
+        .name = "ffmpeg_static",
+        .linkage = .static,
+        .root_module = lib.root_module,
+    });
+    b.installArtifact(lib_static);
+
     const bindings = b.addModule("av", .{
         .root_source_file = b.path("av.zig"),
         .target = target,
@@ -3377,6 +3399,23 @@ pub fn build(b: *std.Build) void {
     });
     show_metadata_c.root_module.linkLibrary(lib);
     b.installArtifact(show_metadata_c);
+
+    // 静态链接示例，验证静态库可被独立可执行文件使用。
+    // A statically linked example proves the static archive is usable.
+    const show_metadata_static = b.addExecutable(.{
+        .name = "show_metadata_static",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    show_metadata_static.root_module.addIncludePath(b.path("."));
+    show_metadata_static.root_module.addCSourceFiles(.{
+        .files = &.{"doc/examples/show_metadata.c"},
+    });
+    show_metadata_static.root_module.linkLibrary(lib_static);
+    b.installArtifact(show_metadata_static);
 
     const show_metadata_zig = b.addExecutable(.{
         .name = "show_metadata_zig",
@@ -3934,7 +3973,8 @@ const all_sources = [_][]const u8{
     "libavcodec/aarch64/mpegvideoencdsp_init.c",
     "libavcodec/aarch64/mpegvideoencdsp_neon.S",
     "libavcodec/aarch64/neon.S",
-    "libavcodec/aarch64/neontest.c",
+    // 仅在 --enable-neon-clobber-test 时启用，需要链接器 --wrap 参数。
+    // "libavcodec/aarch64/neontest.c",
     "libavcodec/aarch64/opusdsp_init.c",
     "libavcodec/aarch64/opusdsp_neon.S",
     "libavcodec/aarch64/pixblockdsp_init_aarch64.c",
@@ -4093,7 +4133,7 @@ const all_sources = [_][]const u8{
     "libavcodec/arm/mpegvideoencdsp_armv6.S",
     "libavcodec/arm/mpegvideoencdsp_init_arm.c",
     "libavcodec/arm/neon.S",
-    "libavcodec/arm/neontest.c",
+    // "libavcodec/arm/neontest.c",
     "libavcodec/arm/pixblockdsp_armv6.S",
     "libavcodec/arm/pixblockdsp_init_arm.c",
     "libavcodec/arm/pixblockdsp_neon.S",
@@ -7103,12 +7143,12 @@ const all_sources = [_][]const u8{
     "libavutil/xtea.c",
     "libswresample/aarch64/audio_convert_init.c",
     "libswresample/aarch64/audio_convert_neon.S",
-    "libswresample/aarch64/neontest.c",
+    // "libswresample/aarch64/neontest.c",
     "libswresample/aarch64/resample.S",
     "libswresample/aarch64/resample_init.c",
     "libswresample/arm/audio_convert_init.c",
     "libswresample/arm/audio_convert_neon.S",
-    "libswresample/arm/neontest.c",
+    // "libswresample/arm/neontest.c",
     "libswresample/arm/resample.S",
     "libswresample/arm/resample_init.c",
     "libswresample/audioconvert.c",

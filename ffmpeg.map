@@ -1,0 +1,24 @@
+/*
+ * ELF 共享库符号可见性脚本。
+ *
+ * FFmpeg 的 x86 汇编会用 PC-relative 重定位直接访问内部数据符号（如
+ * ff_pw_32）。ELF 下若这些符号保持默认可见性，链接器会以
+ * "relocation R_X86_64_PC32 cannot be used against symbol ...;
+ *  recompile with -fPIC" 拒绝生成共享库。
+ *
+ * 这里把所有内部符号设为 local，只导出公开 API，效果等价于
+ * -Wl,-Bsymbolic（上游 FFmpeg 注释中也提到过该参数）。
+ *
+ * ELF symbol visibility for the combined shared library. Internal symbols stay
+ * local so x86 assembly can use direct PC-relative relocations; only the public
+ * FFmpeg API is exported.
+ */
+{
+    global:
+        av*;
+        sws_*;
+        swr_*;
+        pp_*;
+    local:
+        *;
+};

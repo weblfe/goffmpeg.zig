@@ -2,12 +2,14 @@
 // 对 MP4 视频和图片做压缩测试。
 //
 // Command ffmpegtest calls the ffmpeg.dll built by this repository through
-// purego and exercises MP4 video compression and JPEG image compression.
+// purego and exercises MP4 video compression plus JPEG/PNG image compression.
 package main
 
 import (
 	"flag"
 	"fmt"
+	stdjpeg "image/jpeg"
+	stdpng "image/png"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,6 +34,7 @@ func main() {
 		bitrate  = flag.Int64("bitrate", 0, "视频码率 bit/s；0=自动 / video bitrate")
 		maxWidth = flag.Int("max-width", 1280, "视频最大输出宽度 / max output width")
 		quality  = flag.Int("quality", 8, "JPEG 质量 1..31，越小越清晰 / MJPEG quality")
+		pngLevel = flag.Int("png-level", 9, "PNG 压缩级别 0..9，越大压缩越强 / PNG zlib level")
 		logLevel = flag.Int("log-level", 24, "FFmpeg 日志级别（24=warning, 32=info）")
 	)
 	flag.Parse()
@@ -77,10 +80,10 @@ func main() {
 	case "video":
 		failed = !runVideo(api, media, out, *videoIn, *bitrate, *maxWidth)
 	case "image":
-		failed = !runImage(api, media, out, *imageIn, *quality)
+		failed = !runImage(api, media, out, *imageIn, *quality, *pngLevel)
 	case "all":
 		videoOK := runVideo(api, media, out, *videoIn, *bitrate, *maxWidth)
-		imageOK := runImage(api, media, out, *imageIn, *quality)
+		imageOK := runImage(api, media, out, *imageIn, *quality, *pngLevel)
 		failed = !videoOK || !imageOK
 	default:
 		fatalf("unknown -mode %q (want video, image or all)", *mode)
@@ -116,26 +119,91 @@ func runVideo(api *ffmpeg.API, mediaDir, outDir, input string, bitrate int64, ma
 	return true
 }
 
-func runImage(api *ffmpeg.API, mediaDir, outDir, input string, quality int) bool {
+// runImage 分别验证 JPEG->JPEG 与 PNG->PNG；两者输出格式都跟随输入。
+// runImage verifies JPEG->JPEG and PNG->PNG; output format follows the input.
+func runImage(api *ffmpeg.API, mediaDir, outDir, input string, quality, pngLevel int) bool {
 	fmt.Println("\n=== Image compression ===")
-	if input == "" {
-		p, err := pickSmallest(mediaDir, []string{".jpg", ".jpeg", ".png"}, "_thumb")
-		if err != nil {
+	if input != "" {
+		return runOneImage(api, outDir, input, quality, pngLevel)
+	}
+
+	ok := true
+
+	// JPEG -> JPEG
+	jpg, err := pickSmallest(mediaDir, []string{".jpg", ".jpeg"}, "_thumb")
+	if err != nil {
+		fmt.Printf("FAIL: %v\n", err)
+		ok = false
+	} else if !runOneImage(api, outDir, jpg, quality, pngLevel) {
+		ok = false
+	}
+
+	// PNG -> PNG；素材目录没有 PNG 时，用 Go 标准库从 JPEG 生成一张 PNG 输入。
+	// PNG -> PNG; when the media dir has no PNG, synthesize one from the JPEG.
+	pngPath, err := pickSmallest(mediaDir, []string{".png"}, "_thumb")
+	if err != nil {
+		if jpg == "" {
 			fmt.Printf("FAIL: %v\n", err)
 			return false
 		}
-		input = p
+		pngPath = filepath.Join(outDir, "generated_input.png")
+		if cerr := jpegToPNG(jpg, pngPath); cerr != nil {
+			fmt.Printf("FAIL: create PNG input: %v\n", cerr)
+			return false
+		}
+		fmt.Printf("\nnote       : media dir has no PNG, generated %s from %s\n",
+			filepath.Base(pngPath), filepath.Base(jpg))
+	}
+	if !runOneImage(api, outDir, pngPath, quality, pngLevel) {
+		ok = false
+	}
+	return ok
+}
+
+// runOneImage 压缩单张图片，输出扩展名与输入格式保持一致。
+// runOneImage compresses one image and keeps the input format for the output.
+func runOneImage(api *ffmpeg.API, outDir, input string, quality, pngLevel int) bool {
+	ext := strings.ToLower(filepath.Ext(input))
+	outExt := ".jpg"
+	if ext == ".png" {
+		outExt = ".png"
 	}
 	base := strings.TrimSuffix(filepath.Base(input), filepath.Ext(input))
-	output := filepath.Join(outDir, base+"_compressed.jpg")
+	output := filepath.Join(outDir, base+"_compressed"+outExt)
 
-	res, err := api.CompressImage(input, output, ffmpeg.ImageOptions{Quality: quality})
+	res, err := api.CompressImage(input, output, ffmpeg.ImageOptions{
+		Quality:             quality,
+		PNGCompressionLevel: pngLevel,
+	})
 	if err != nil {
 		fmt.Printf("FAIL: %v\n", err)
 		return false
 	}
 	printImageResult(res)
 	return true
+}
+
+// jpegToPNG 用 Go 标准库生成独立于 ffmpeg.dll 的 PNG 测试输入。
+// jpegToPNG produces an independent PNG test input with the Go stdlib.
+func jpegToPNG(src, dst string) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	img, err := stdjpeg.Decode(f)
+	if err != nil {
+		return err
+	}
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if err := stdpng.Encode(out, img); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func printVideoResult(r *ffmpeg.Result) {
@@ -158,7 +226,11 @@ func printImageResult(r *ffmpeg.ImageResult) {
 	fmt.Printf("size       : %s -> %s (%.1f%%)\n",
 		humanBytes(r.InputSize), humanBytes(r.OutputSize), percent(r.OutputSize, r.InputSize))
 	fmt.Printf("resolution : %dx%d\n", r.Width, r.Height)
-	fmt.Printf("codec      : %s -> %s (q=%d)\n", r.Decoder, r.Encoder, r.Quality)
+	if r.Encoder == "png" {
+		fmt.Printf("codec      : %s -> %s (level=%d)\n", r.Decoder, r.Encoder, r.CompressionLevel)
+	} else {
+		fmt.Printf("codec      : %s -> %s (q=%d)\n", r.Decoder, r.Encoder, r.Quality)
+	}
 	fmt.Printf("elapsed    : %s\n", r.Elapsed.Round(1000*1000*1000))
 }
 

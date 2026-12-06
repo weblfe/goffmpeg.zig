@@ -1,7 +1,9 @@
 package deps
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -116,6 +118,31 @@ func writeFileAtomic(path string, data []byte) error {
 		return os.Rename(tmpName, path)
 	}
 	return nil
+}
+
+// patchLegacyZigApis 修正依赖包对旧版 Zig Build API 的引用。
+//
+// 当前工具链把 ConfigHeader 的 `.autoconf_undef` 重命名为
+// `.autoconf_header`；不少第三方 Zig 包仍使用旧名字。这里在本地化后做
+// 最小替换，否则 clean/fetch 后的构建会直接失败。
+//
+// patchLegacyZigApis rewrites the legacy `.autoconf_undef` style name to the
+// current `.autoconf_header` so freshly localized dependencies keep building.
+func patchLegacyZigApis(dir string, logger *log.Logger) {
+	p := filepath.Join(dir, "build.zig")
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	if !bytes.Contains(data, []byte("autoconf_undef")) {
+		return
+	}
+	out := bytes.ReplaceAll(data, []byte("autoconf_undef"), []byte("autoconf_header"))
+	if err := os.WriteFile(p, out, 0o644); err != nil {
+		logger.Printf("warn: patch %s: %v", p, err)
+		return
+	}
+	logger.Printf("compat: patched %s (autoconf_undef -> autoconf_header)", filepath.ToSlash(p))
 }
 
 // dirHasManifest 判断目录下是否存在 build.zig.zon。

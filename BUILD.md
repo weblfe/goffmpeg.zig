@@ -483,13 +483,21 @@ go build -o ffdeps.exe ./cli
 .\ffdeps.exe list    -root ..                 # 只读查看
 .\ffdeps.exe fetch   -root .. -dry-run        # 只打印计划
 .\ffdeps.exe fetch   -root .. -proxy $Env:https_proxy
+.\ffdeps.exe clean   -root ..                 # 删除 deps/，保留状态文件
+.\ffdeps.exe reset   -root ..                 # 按原始值恢复清单（同 restore）
 .\ffdeps.exe restore -root ..                 # 按原始值恢复清单
 ```
 
-- `git+...` 依赖 → 克隆到 `deps/<name>`，清单改写为 `.path = "deps/<name>"`。
-- `http(s)://...` 归档 → 下载到 `deps/<name><ext>`，清单改写为本地 `.url`。
-- 递归处理克隆依赖自身的 `build.zig.zon`。
+- `git+...` 依赖 → 克隆到项目根 `deps/<name>`，清单改写为 `.path`。
+- `http(s)://...` 归档 → 下载并解包到 `deps/<name>`，同样改写为 `.path`。
+  下级清单里的相对 `.url` 在 Zig 中非法（`invalid URI`），因此归档也必须解包。
+- 同一来源始终映射到同一目录；同名不同来源加哈希后缀，避免 Zig 报
+  `contradictory hash`。
+- 递归处理依赖自身的 `build.zig.zon`，并对旧版 Zig API
+  （`autoconf_undef` → `autoconf_header`）做兼容修正。
 - 原始 URL / hash / 依赖结构体原文记录在项目根 `build.zig.zon.json`。
+- `clean` 只删除 `deps/`，不修改清单与状态文件，因此可安全反复执行；
+  项目自有的 openh264 打包放在 `vendor/openh264.tar.gz`，不会被清理。
 - 工具代码位于 `tools/cli` 与 `tools/internal/{zon,deps}`，含中英文注释与单元测试。
 
 更多使用说明见 `AGENT.md` / `CLAUDE.md` / `DEEPSEEK.md`。
@@ -518,3 +526,52 @@ get_cabac_inline_x86
 `configurer.exe`，改用源码级修复。
 
 完整的测试、定位过程与验证数据见 `tests/goffmpeg/BUG_FIXED.md`。
+
+---
+
+## 13. 跨平台构建（Windows / Linux / macOS）
+
+一次性产出动态库、静态库与可执行文件：
+
+```powershell
+zig build -Dtarget=x86_64-windows-gnu  -Doptimize=ReleaseFast
+zig build -Dtarget=x86_64-linux-gnu    -Doptimize=ReleaseFast --prefix zig-out/linux-x86_64
+zig build -Dtarget=aarch64-macos       -Doptimize=ReleaseFast --prefix zig-out/macos-aarch64
+zig build -Dtarget=x86_64-macos        -Doptimize=ReleaseFast --prefix zig-out/macos-x86_64
+```
+
+产物（每个平台）：
+
+| 类型 | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| 动态库 | `ffmpeg.dll` + `ffmpeg.lib` | `libffmpeg.so` | `libffmpeg.dylib` |
+| 静态库 | `ffmpeg_static.lib` | `libffmpeg_static.a` | `libffmpeg_static.a` |
+| 可执行文件 | `show_metadata_c.exe` / `show_metadata_static.exe` / `show_metadata_zig.exe` | 同名（无 `.exe`） | 同名 |
+
+跨平台修复：
+
+1. **ELF 共享库 asm 重定位失败**
+   - 现象：`relocation R_X86_64_PC32 cannot be used against symbol ...;
+     recompile with -fPIC`。
+   - 原因：x86 汇编直接引用内部数据符号，ELF 共享库要求符号不可抢占。
+   - 修复：新增 `ffmpeg.map` 版本脚本，只导出 `av*` / `sws_*` / `swr_*` / `pp_*`，
+     其余设为 local；等价于上游使用的 `-Wl,-Bsymbolic`。
+2. **内联汇编 32S 重定位失败**
+   - 现象：`relocation R_X86_64_32S cannot be used against local symbol`。
+   - 原因：`libavutil/x86/asm.h` 用 `defined(PIC)` 选择 rip-relative 直接寻址，
+     但 build.zig 只生成了 `CONFIG_PIC`。
+   - 修复：非 Windows 下给 C 编译加 `-DPIC=1`。
+3. **aarch64/arm 链接失败：`___real_avcodec_*` 未定义**
+   - 原因：`neontest.c` 属于 `--enable-neon-clobber-test` 专用测试，
+     需要链接器 `--wrap` 参数，但之前被无条件编入。
+   - 修复：从 `all_sources` 中禁用 4 个 `neontest.c`。
+4. **静态库与静态可执行文件**
+   - 用同一模块额外生成 `ffmpeg_static`，并新增 `show_metadata_static`
+     验证静态库可独立链接。
+
+运行验证：
+
+- Windows：`tests/goffmpeg/ffmpegtest.exe -mode all`，以及
+  `show_metadata_*.exe`。
+- Linux：通过 WSL(Ubuntu) 运行交叉编译产物，视频与图片压缩结果与 Windows 一致。
+- macOS：本次仅做交叉编译验证（无法在 Windows 上执行 Mach-O 程序）。

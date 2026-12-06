@@ -1,13 +1,18 @@
 // ffdeps 是修复 Zig 构建时网络依赖抓取失败的小工具。
 //
 // ffdeps localizes build.zig.zon network dependencies:
-//   - git+https://...  -> 克隆到本地 deps/<name>，改写为 .path = "deps/<name>"
-//   - https://...tar.gz -> 下载到本地 deps/<name>.tar.gz，改写为本地 url
+//   - git+https://...   -> 克隆到本地 deps/<name>，改写为 .path = "deps/<name>"
+//   - https://...tar.gz -> 下载并解包到 deps/<name>，改写为 .path = "deps/<name>"
 //   - 原始信息全部记录到项目根的 build.zig.zon.json
+//
+// 归档也必须解包成目录：Zig 只在根清单允许相对 url，下级清单里的相对
+// .url 会报 invalid URI，因此统一使用 .path 依赖。
 //
 // 用法 / usage:
 //
 //	ffdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
+//	ffdeps clean   [-root .] [-deps deps]
+//	ffdeps reset   [-root .]      （等价于 restore）
 //	ffdeps restore [-root .]
 //	ffdeps list    [-root .]
 package main
@@ -33,7 +38,9 @@ func main() {
 	switch os.Args[1] {
 	case "fetch":
 		err = cmdFetch(os.Args[2:])
-	case "restore":
+	case "clean":
+		err = cmdClean(os.Args[2:])
+	case "reset", "restore":
 		err = cmdRestore(os.Args[2:])
 	case "list", "ls":
 		err = cmdList(os.Args[2:])
@@ -105,6 +112,18 @@ func cmdFetch(args []string) error {
 	return deps.Fetch(ctx, cf.options(*dryRun, *force, *keepGit))
 }
 
+// cmdClean 删除本地 deps 目录，保留状态文件。
+// cmdClean removes the local deps directory but keeps the state file.
+func cmdClean(args []string) error {
+	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
+	cf := &commonFlags{}
+	addCommon(fs, cf)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return deps.Clean(cf.options(false, false, false))
+}
+
 func cmdRestore(args []string) error {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	cf := &commonFlags{}
@@ -130,6 +149,8 @@ func usage() {
 
 用法 / usage:
   ffdeps fetch   [flags]   下载并改写 build.zig.zon（默认）
+  ffdeps clean   [flags]   删除本地 deps 目录（保留状态文件）
+  ffdeps reset   [flags]   根据 build.zig.zon.json 恢复原始清单（同 restore）
   ffdeps restore [flags]   根据 build.zig.zon.json 恢复原始清单
   ffdeps list    [flags]   查看当前依赖状态
   ffdeps help              显示本帮助

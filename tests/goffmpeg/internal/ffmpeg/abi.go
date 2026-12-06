@@ -66,7 +66,13 @@ const (
 	AVMediaTypeVideo = 0
 	AVMediaTypeAudio = 1
 	AVPixFmtYUV420P  = 0
+	AVPixFmtRGB24    = 2
+	AVPixFmtPAL8     = 11
 	AVPixFmtYUVJ420P = 12
+	AVPixFmtARGB     = 27
+	AVPixFmtRGBA     = 28
+	AVPixFmtABGR     = 29
+	AVPixFmtBGRA     = 30
 
 	AVIOFlagWrite           = 2
 	AVCodecFlagQScale       = 1 << 1
