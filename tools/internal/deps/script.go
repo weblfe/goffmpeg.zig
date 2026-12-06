@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -311,15 +310,6 @@ func lookupEnv(name string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// shellCommand 构造平台 shell 命令。
-// shellCommand builds a platform shell command.
-func shellCommand(line string) *exec.Cmd {
-	if runtime.GOOS == "windows" {
-		return exec.Command("cmd.exe", "/C", line)
-	}
-	return exec.Command("/bin/sh", "-c", line)
 }
 
 // AddScript 向 build.zig.zon.json 的 scripts 追加一条命令。

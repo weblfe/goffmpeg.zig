@@ -188,6 +188,31 @@ func TestExpandSelfExecutable(t *testing.T) {
 	}
 }
 
+func TestShellCommandPreservesQuotes(t *testing.T) {
+	root := t.TempDir()
+	st := &State{
+		Version:   1,
+		Manifests: map[string]*ManifestState{},
+		Scripts: map[string]Script{
+			"quoted": {Kind: ScriptCommand, Command: `echo "a b">quoted.txt`},
+		},
+	}
+	if err := SaveState(filepath.Join(root, "build.zig.zon.json"), st); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunScript(Options{Root: root, Logger: testLogger()}, "quoted"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "a b"
+	if runtime.GOOS == "windows" {
+		want = `"a b"`
+	}
+	if got := readTrim(t, filepath.Join(root, "quoted.txt")); got != want {
+		t.Errorf("quoted.txt = %q, want %q", got, want)
+	}
+}
+
 func readTrim(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
