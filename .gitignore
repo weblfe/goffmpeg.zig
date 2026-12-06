@@ -1,7 +1,6 @@
 /.zig-cache/
 /.zig-global/
 /zig-out/
-/zigdeps.exe
 /zig-pkg/
 /.screenshots/
 /.tmp_*/
@@ -9,3 +8,4 @@
 /tests/output/
 /tests/output-linux/
 /build.zig.zon.json
+*.exe
