@@ -373,6 +373,9 @@ LD_LIBRARY_PATH=/path/to/zig-out/linux-x86_64/lib \
 当前平台的动态库：Windows 为 `ffmpeg.dll`，Linux 为 `libffmpeg.so`，macOS 为
 `libffmpeg.dylib`。也可通过 `FFMPEG_LIB`（兼容旧名 `FFMPEG_DLL`）环境变量指定。
 
+程序启动时会先加载仓库根、可执行文件目录和当前目录的 `.env`（后者覆盖前者），
+因此可以在 `.env` 中设置 `FFMPEG_LIB`、`GOFFMPEG_MEDIA_DIR` 等变量。
+
 ### 调用示例
 
 ```go

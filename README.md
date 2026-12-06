@@ -378,6 +378,10 @@ When `-dll` is omitted, the program auto-detects the platform library
 under `zig-out/`, including the per-platform `--prefix` directories. The
 `FFMPEG_LIB` (or legacy `FFMPEG_DLL`) environment variable also works.
 
+Before doing anything else, `ffmpegtest` loads `.env` from the repository root,
+the executable directory and the current directory (later files override earlier
+ones), so `FFMPEG_LIB` and `GOFFMPEG_MEDIA_DIR` can be set there.
+
 Linux/macOS:
 
 ```powershell

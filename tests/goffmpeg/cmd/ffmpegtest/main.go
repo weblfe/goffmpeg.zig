@@ -26,9 +26,14 @@ import (
 // defaultMediaDir 是本机授权的测试素材目录，可用 -media-dir 或环境变量覆盖。
 // defaultMediaDir is the authorized local test media directory. Override it
 // with -media-dir or GOFFMPEG_MEDIA_DIR.
-const defaultMediaDir = `E:\xwechat_files\wxid_l5g4zn4alra612_df59\msg\video\2026-12`
+const defaultMediaDir = `.`
 
 func main() {
+	// 先加载 .env，使 FFMPEG_LIB、GOFFMPEG_MEDIA_DIR 等变量在解析参数前生效。
+	// Load .env first so variables such as FFMPEG_LIB and GOFFMPEG_MEDIA_DIR are
+	// available before anything else runs.
+	loadDotEnv()
+
 	var (
 		dllPath  = flag.String("dll", "", "动态库路径 / path to the shared library")
 		mode     = flag.String("mode", "all", "运行模式：video | image | all")
