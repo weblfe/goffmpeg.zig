@@ -80,6 +80,9 @@ pub fn build(b: *std.Build) void {
     lib.root_module.linkLibrary(libvorbis_dep.artifact("vorbis"));
     lib.root_module.linkLibrary(libogg_dep.artifact("ogg"));
     lib.root_module.linkLibrary(openh264_dep.artifact("openh264"));
+    // 显式加入 openh264 公开头文件；path 依赖不会自动传递安装头文件。
+    // Add openh264 public headers explicitly; path deps do not forward them.
+    lib.root_module.addIncludePath(openh264_dep.path("codec/api"));
     lib.root_module.addIncludePath(b.path("."));
     if (is_windows) {
         // Upstream configure's mingw EXTRALIBS.

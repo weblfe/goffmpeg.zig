@@ -48,6 +48,14 @@ func Fetch(ctx context.Context, opt Options) error {
 		return err
 	}
 
+	// 先生成/刷新 C/C++ 依赖的 Zig 包，再遍历清单。
+	// Generate Zig packages for C/C++ trees before walking manifests.
+	for _, spec := range opt.Generate {
+		if _, err := GeneratePackage(spec, opt.Root, opt.Logger, opt.DryRun); err != nil {
+			return err
+		}
+	}
+
 	st, err := LoadState(opt.StatePath())
 	if err != nil {
 		return err

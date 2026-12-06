@@ -55,6 +55,11 @@ type Options struct {
 	// StateName is the JSON file recording original dependency values.
 	StateName string
 
+	// Generate 列出需要通过扫描 C/C++ 源码自动生成 build.zig/build.zig.zon
+	// 的目录；由 `fetch -gen name[@version]=dir` 填充。
+	// Generate lists C/C++ trees for which fetch should generate a Zig package.
+	Generate []GenSpec
+
 	// Logger 用于输出进度；为空时输出到 stderr。
 	// Logger receives progress output; defaults to stderr.
 	Logger *log.Logger

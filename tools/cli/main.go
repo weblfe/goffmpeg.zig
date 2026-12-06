@@ -11,6 +11,8 @@
 // 用法 / usage:
 //
 //	ffdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
+//	               [-gen name[@version]=dir ...]
+//	               -gen 扫描 C/C++ 源码并生成 build.zig + build.zig.zon
 //	ffdeps clean   [-root .] [-deps deps]
 //	ffdeps reset   [-root .]      （等价于 restore）
 //	ffdeps restore [-root .]
@@ -23,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/allyourcodebase/ffmpeg/tools/internal/deps"
@@ -100,6 +103,8 @@ func cmdFetch(args []string) error {
 	force := fs.Bool("force", false, "重新下载已存在的依赖 / re-download existing deps")
 	keepGit := fs.Bool("keep-git", false, "保留克隆目录的 .git / keep .git directories")
 	dryRun := fs.Bool("dry-run", false, "只打印计划，不下载不写文件 / plan only")
+	var gens genFlags
+	fs.Var(&gens, "gen", "扫描 C/C++ 生成 Zig 包：name[@version]=dir（可重复）/ generate package from sources")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -109,7 +114,42 @@ func cmdFetch(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	return deps.Fetch(ctx, cf.options(*dryRun, *force, *keepGit))
+	opt := cf.options(*dryRun, *force, *keepGit)
+	opt.Generate = gens
+	return deps.Fetch(ctx, opt)
+}
+
+// genFlags 收集可重复的 -gen 参数。
+// genFlags collects repeated -gen flags.
+type genFlags []deps.GenSpec
+
+func (g *genFlags) String() string {
+	parts := make([]string, 0, len(*g))
+	for _, s := range *g {
+		v := s.Name
+		if s.Version != "" {
+			v += "@" + s.Version
+		}
+		parts = append(parts, v+"="+s.Dir)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (g *genFlags) Set(v string) error {
+	eq := strings.LastIndexByte(v, '=')
+	if eq <= 0 || eq == len(v)-1 {
+		return fmt.Errorf("invalid -gen %q, want name[@version]=dir", v)
+	}
+	left, dir := v[:eq], v[eq+1:]
+	name, version := left, ""
+	if at := strings.LastIndexByte(left, '@'); at > 0 {
+		name, version = left[:at], left[at+1:]
+	}
+	if name == "" {
+		return fmt.Errorf("invalid -gen %q: empty package name", v)
+	}
+	*g = append(*g, deps.GenSpec{Name: name, Version: version, Dir: dir})
+	return nil
 }
 
 // cmdClean 删除本地 deps 目录，保留状态文件。

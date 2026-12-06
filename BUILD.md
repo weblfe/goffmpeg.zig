@@ -175,6 +175,10 @@ FFmpeg 的 `avcodec_find_encoder_by_name()` 只会在 `codec_list.c` 中查找�
 
 ## 5. openh264 的 Zig 打包（`deps/openh264.tar.gz`）
 
+> 更新：现在 openh264 源码直接放在 `vendor/openh264-src`，`
+> build.zig`/`build.zig.zon` 由 `ffdeps fetch -gen` 自动扫描生成（见 §11），
+> 不再依赖手工 tarball。下文 tarball 流程保留作为历史记录与原理说明。
+
 ### 5.1 为什么必须自己打包
 
 `zig build` 需要目标库本身也能用 Zig 构建系统交叉编译。社区没有可直接引用的 openh264 Zig 包，因此本仓库新增了一个本地 tarball 依赖，做法与已有的 `libmp3lame.tar.gz`、`libogg.tar.gz` 一致：
@@ -486,6 +490,8 @@ go build -o ffdeps.exe ./cli
 .\ffdeps.exe clean   -root ..                 # 删除 deps/，保留状态文件
 .\ffdeps.exe reset   -root ..                 # 按原始值恢复清单（同 restore）
 .\ffdeps.exe restore -root ..                 # 按原始值恢复清单
+.\ffdeps.exe fetch   -root .. -gen "openh264@2.7.0=vendor/openh264-src"
+                                              # 扫描 C/C++ 自动生成 Zig 包
 ```
 
 - `git+...` 依赖 → 克隆到项目根 `deps/<name>`，清单改写为 `.path`。
@@ -497,7 +503,14 @@ go build -o ffdeps.exe ./cli
   （`autoconf_undef` → `autoconf_header`）做兼容修正。
 - 原始 URL / hash / 依赖结构体原文记录在项目根 `build.zig.zon.json`。
 - `clean` 只删除 `deps/`，不修改清单与状态文件，因此可安全反复执行；
-  项目自有的 openh264 打包放在 `vendor/openh264.tar.gz`，不会被清理。
+  项目自有的 openh264 源码放在 `vendor/openh264-src`，不会被清理。
+- `fetch -gen name[@version]=dir` 会扫描 C/C++ 源码并生成
+  `build.zig` + `build.zig.zon`：
+  - 按源码目录第一级分组，每组使用自己的 include 顺序；
+  - 递归解析 `#include`，自动补上跨组头文件目录；
+  - 自动排除 `test/`、`example/`、`build/` 以及 x86/arm/mips 等架构专用目录；
+  - 只把 `api/`、`include/` 下的公开头文件安装到依赖的 include 目录；
+  - 自动计算 Zig 要求的 fingerprint，生成文件可删除后随时重建。
 - 工具代码位于 `tools/cli` 与 `tools/internal/{zon,deps}`，含中英文注释与单元测试。
 
 更多使用说明见 `AGENT.md` / `CLAUDE.md` / `DEEPSEEK.md`。
