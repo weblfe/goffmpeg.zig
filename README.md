@@ -108,18 +108,24 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 .\zigdeps.exe list    -root .   # show the current mapping
 ```
 
-`clean` only removes generated dependency content. Project-owned sources such
-as `vendor/openh264-src` are kept, so the tree stays buildable after a `reset`
-and a new `fetch`.
+`clean` only removes generated dependency content. `build.zig.zon` stays in its
+remote form, so a later `fetch` re-downloads the dependencies and regenerates
+derived Zig packages.
 
 ### Generate a Zig package from C/C++ sources
 
 ```powershell
-.\zigdeps.exe fetch -root . -gen "openh264@2.7.0=vendor/openh264-src"
+# Generate inside the localized dependency directory (deps/openh264)
+.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
+
+# Or generate from an external source tree
+.\zigdeps.exe fetch -root . -gen "mylib@1.0.0=third_party/mylib"
 ```
 
-`-gen name[@version]=dir` scans the source tree and writes `build.zig` and
-`build.zig.zon`:
+`-gen name[@version]` marks a dependency for generation: after the dependency
+is downloaded and extracted, `zigdeps` writes `build.zig` and `build.zig.zon`
+inside its localized directory (`deps/<name>`). Use the optional `=dir` form
+when the sources already exist outside the dependency directory.
 
 - sources are grouped by their first directory component;
 - `#include` directives are resolved recursively to build per-group include

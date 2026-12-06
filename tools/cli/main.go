@@ -104,7 +104,7 @@ func cmdFetch(args []string) error {
 	keepGit := fs.Bool("keep-git", false, "保留克隆目录的 .git / keep .git directories")
 	dryRun := fs.Bool("dry-run", false, "只打印计划，不下载不写文件 / plan only")
 	var gens genFlags
-	fs.Var(&gens, "gen", "扫描 C/C++ 生成 Zig 包并记录到 state：name[@version]=dir（可重复；省略时使用已记录参数）/ generate package from sources")
+	fs.Var(&gens, "gen", "扫描 C/C++ 生成 Zig 包并记录到 state：name[@version][=dir]（可重复；省略 dir 时在依赖本地化目录生成；省略 -gen 时使用已记录参数）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -130,17 +130,22 @@ func (g *genFlags) String() string {
 		if s.Version != "" {
 			v += "@" + s.Version
 		}
-		parts = append(parts, v+"="+s.Dir)
+		if s.Dir != "" {
+			v += "=" + s.Dir
+		}
+		parts = append(parts, v)
 	}
 	return strings.Join(parts, ",")
 }
 
 func (g *genFlags) Set(v string) error {
-	eq := strings.LastIndexByte(v, '=')
-	if eq <= 0 || eq == len(v)-1 {
-		return fmt.Errorf("invalid -gen %q, want name[@version]=dir", v)
+	left, dir := v, ""
+	if eq := strings.LastIndexByte(v, '='); eq >= 0 {
+		if eq == 0 || eq == len(v)-1 {
+			return fmt.Errorf("invalid -gen %q, want name[@version][=dir]", v)
+		}
+		left, dir = v[:eq], v[eq+1:]
 	}
-	left, dir := v[:eq], v[eq+1:]
 	name, version := left, ""
 	if at := strings.LastIndexByte(left, '@'); at > 0 {
 		name, version = left[:at], left[at+1:]

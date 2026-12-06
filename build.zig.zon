@@ -35,7 +35,8 @@
             .hash = "libogg-0.0.0+1.3.7-0KP-foYNAAAaj0YJOwRQs7kTN-ivzRMYTjtKzr6Apelj",
         },
         .openh264 = .{
-            .path = "vendor/openh264-src",
+            .url = "https://github.com/cisco/openh264/archive/refs/tags/v2.7.0.tar.gz",
+            .hash = "N-V-__8AAIjmVQTSxU5cUDPnrlh0HdBJFovAcNnfwjDzJaXA",
         },
 
         // This is used to compile some assembly files into object files for x86.
@@ -70,6 +71,5 @@
         "libpostproc",
         "libswresample",
         "libswscale",
-        "vendor",
     },
 }

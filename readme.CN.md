@@ -105,17 +105,22 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 .\zigdeps.exe list    -root .   # 查看当前映射
 ```
 
-`clean` 只删除生成的依赖内容；`vendor/openh264-src` 等项目自有源码会保留，
-因此 `reset` 后重新 `fetch` 即可继续构建。
+`clean` 只删除生成的依赖内容；`build.zig.zon` 保持远程形式，之后的 `fetch`
+会重新下载依赖并重建派生的 Zig 包。
 
 ### 从 C/C++ 源码生成 Zig 包
 
 ```powershell
-.\zigdeps.exe fetch -root . -gen "openh264@2.7.0=vendor/openh264-src"
+# 在依赖本地化目录（deps/openh264）中生成
+.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
+
+# 或从项目外的源码目录生成
+.\zigdeps.exe fetch -root . -gen "mylib@1.0.0=third_party/mylib"
 ```
 
-`-gen name[@version]=dir` 会扫描源码目录并生成 `build.zig` 与
-`build.zig.zon`：
+`-gen name[@version]` 会把依赖标记为需要生成：依赖下载并解包后，`zigdeps`
+在其本地化目录（`deps/<name>`）中写入 `build.zig` 与 `build.zig.zon`。
+如果源码已经存在于外部目录，可使用可选的 `=dir` 形式。
 
 - 按源码目录的第一级分量自动分组；
 - 递归解析 `#include`，为每组生成独立的 include 路径（用于同名头文件冲突）；

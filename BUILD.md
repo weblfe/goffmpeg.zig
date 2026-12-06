@@ -175,9 +175,11 @@ FFmpeg 的 `avcodec_find_encoder_by_name()` 只会在 `codec_list.c` 中查找�
 
 ## 5. openh264 的 Zig 打包（`deps/openh264.tar.gz`）
 
-> 更新：现在 openh264 源码直接放在 `vendor/openh264-src`，`
-> build.zig`/`build.zig.zon` 由 `ffdeps fetch -gen` 自动扫描生成（见 §11），
-> 不再依赖手工 tarball。下文 tarball 流程保留作为历史记录与原理说明。
+> 更新：openh264 现在是普通的远程归档依赖
+> `https://github.com/cisco/openh264/archive/refs/tags/v2.7.0.tar.gz`。
+> `ffdeps fetch -gen "openh264@2.7.0"` 会把它下载并解包到 `deps/openh264`，
+> 再在该目录中自动生成 `build.zig` + `build.zig.zon`（见 §11）。
+> 下文手工 tarball 流程保留作为历史记录与原理说明。
 
 ### 5.1 为什么必须自己打包
 
@@ -490,8 +492,10 @@ go build -o ffdeps.exe ./cli
 .\ffdeps.exe clean   -root ..                 # 删除 deps/，保留状态文件
 .\ffdeps.exe reset   -root ..                 # 按原始值恢复清单（同 restore）
 .\ffdeps.exe restore -root ..                 # 按原始值恢复清单
-.\ffdeps.exe fetch   -root .. -gen "openh264@2.7.0=vendor/openh264-src"
-                                              # 扫描 C/C++ 自动生成 Zig 包
+.\ffdeps.exe fetch   -root .. -gen "openh264@2.7.0"
+                                              # 下载后在 deps/openh264 生成 Zig 包
+.\ffdeps.exe fetch   -root .. -gen "mylib@1.0.0=third_party/mylib"
+                                              # 从项目内已有源码目录生成
 ```
 
 - `git+...` 依赖 → 克隆到项目根 `deps/<name>`，清单改写为 `.path`。
@@ -502,17 +506,21 @@ go build -o ffdeps.exe ./cli
 - 递归处理依赖自身的 `build.zig.zon`，并对旧版 Zig API
   （`autoconf_undef` → `autoconf_header`）做兼容修正。
 - 原始 URL / hash / 依赖结构体原文记录在项目根 `build.zig.zon.json`。
-- `clean` 只删除 `deps/`，不修改清单与状态文件，因此可安全反复执行；
-  项目自有的 openh264 源码放在 `vendor/openh264-src`，不会被清理。
-- `fetch -gen name[@version]=dir` 会扫描 C/C++ 源码并生成
+- `clean` 只删除 `deps/`，不修改状态文件，因此可安全反复执行。清单保持远程
+  地址时，下一次 `fetch` 会重新下载依赖；openh264 也会重新下载并在
+  `deps/openh264` 中重新生成 Zig 包。
+- `fetch -gen name[@version][=dir]` 会扫描 C/C++ 源码并生成
   `build.zig` + `build.zig.zon`：
+  - 省略 `=dir` 时，在名为 `name` 的依赖本地化目录（如 `deps/openh264`）
+    中生成；提供 `=dir` 时从已有源码目录生成。
   - 按源码目录第一级分组，每组使用自己的 include 顺序；
   - 递归解析 `#include`，自动补上跨组头文件目录；
   - 自动排除 `test/`、`example/`、`build/` 以及 x86/arm/mips 等架构专用目录；
   - 只把 `api/`、`include/` 下的公开头文件安装到依赖的 include 目录；
   - 自动计算 Zig 要求的 fingerprint，生成文件可删除后随时重建。
-  - `-gen` 参数会写入 `build.zig.zon.json` 的 `generate` 字段；之后不带
-    `-gen` 执行 `fetch` 时会复用该记录，自动重建对应包。
+  - `-gen` 参数会写入 `build.zig.zon.json` 的 `generate` 字段（`dir` 记录为
+    例如 `deps/openh264` 的相对路径）；之后不带 `-gen` 执行 `fetch` 时会复用
+    该记录，自动重建对应包。
 - 工具代码位于 `tools/cli` 与 `tools/internal/{zon,deps}`，含中英文注释与单元测试。
 
 更多使用说明见 `AGENT.md` / `CLAUDE.md` / `DEEPSEEK.md`。
