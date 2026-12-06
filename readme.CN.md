@@ -69,6 +69,13 @@ go build -o ..\..\zigdeps.exe .
 
 > 在仓库根目录执行 `go build ./tools/zigdeps` 不可用：根目录没有 `go.mod`。
 
+### 为什么单独做一个 Go 工具
+
+在代理环境下，Zig 自带的 `zig fetch` 并不稳定：TLS 握手经常超时、连接时断时续。
+因此 zigdeps 改用 Go 标准库的 TLS/HTTP 客户端下载依赖，在该环境下更稳定。为了
+通用性，没有为各平台分别构建辅助程序或脚本；选用 Go 是因为它天然跨平台，并且
+本项目已经使用 Go（`tests/goffmpeg`）。
+
 ### 快速开始
 
 ```powershell
@@ -83,10 +90,17 @@ $Env:http_proxy  = $Env:https_proxy
 # 下载依赖并生成 openh264 的 Zig 包
 .\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
 
-# 写入并执行跨平台构建脚本
+# 写入默认构建脚本并执行
 .\zigdeps.exe init-script -root .
 .\zigdeps.exe build -root .
 ```
+
+`zigdeps` 启动时会自动加载当前目录的 `.env`，因此代理等变量可以直接写在
+`.env` 里，不必在每个 shell 中设置。
+
+`init-script` 会把四条构建命令写入 `scripts.default`；`build` 不带脚本名时默认
+执行该脚本，所以上面的单条 `build` 命令会依次产出 Windows、Linux、macOS 库到
+`zig-out/<平台>/` 下。
 
 ### 命令
 
@@ -199,8 +213,18 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 .\zigdeps.exe build -root . package            # 执行 scripts.package
 ```
 
-`init-script` 会在 `scripts.default` 中写入四条跨平台构建命令。
-`add-script` 会追加到已有的字符串或数组；对象形式需要手动编辑。
+`init-script` 会在 `scripts.default` 中写入四条跨平台构建命令：
+
+```text
+zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast --prefix zig-out/windows-x86_64-gnu
+zig build -Dtarget=x86_64-linux-gnu  -Doptimize=ReleaseFast --prefix zig-out/linux-x86_64
+zig build -Dtarget=x86_64-macos      -Doptimize=ReleaseFast --prefix zig-out/macos-x86_64
+zig build -Dtarget=aarch64-macos     -Doptimize=ReleaseFast --prefix zig-out/macos-aarch64
+```
+
+`.\zigdeps.exe build -root .` 会执行 `scripts.default`（脚本名为 `default` 时可
+省略），一次顺序构建出全部四个库。`add-script` 会追加到已有的字符串或数组；
+对象形式需要手动编辑。
 
 顺序执行的输出：
 
@@ -341,16 +365,16 @@ LD_LIBRARY_PATH=zig-out/linux-x86_64/lib \
 
 ```powershell
 cd tests\goffmpeg
-go build -o ffmpegtest.exe .\cmd\ffmpegtest
+go build -o goffmpeg.exe .\cmd\
 
 # 视频 + JPEG + PNG 全量测试
-.\ffmpegtest.exe -dll ..\..\..\zig-out\bin\ffmpeg.dll -mode all
+.\goffmpeg.exe -dll ..\..\..\zig-out\bin\ffmpeg.dll -mode all
 
 # 仅视频，自定义码率与宽度
-.\ffmpegtest.exe -mode video -video <input.mp4> -bitrate 800000 -max-width 1280
+.\goffmpeg.exe -mode video -video <input.mp4> -bitrate 800000 -max-width 1280
 
 # 仅图片
-.\ffmpegtest.exe -mode image -image <input.jpg> -quality 8 -png-level 9
+.\goffmpeg.exe -mode image -image <input.jpg> -quality 8 -png-level 9
 ```
 
 Linux / macOS：
@@ -369,12 +393,36 @@ LD_LIBRARY_PATH=/path/to/zig-out/linux-x86_64/lib \
 常用参数：`-media-dir`（素材目录）、`-out`（输出目录）、`-max-width`、
 `-bitrate`、`-quality`（JPEG 1..31）、`-png-level`（0..9）、`-log-level`。
 
-省略 `-dll` 时，程序会自动在 `zig-out/`（含各平台 `--prefix` 子目录）下查找
-当前平台的动态库：Windows 为 `ffmpeg.dll`，Linux 为 `libffmpeg.so`，macOS 为
-`libffmpeg.dylib`。也可通过 `FFMPEG_LIB`（兼容旧名 `FFMPEG_DLL`）环境变量指定。
+动态库查找优先级为：`-dll` 参数最高；省略时依次检查 `FFMPEG_LIB`、旧名
+`FFMPEG_DLL`，最后自动在 `zig-out/`（含各平台 `--prefix` 子目录，如
+`zig-out/windows-x86_64-gnu/bin/`、`zig-out/linux-x86_64/lib/`）下查找当前平台的
+动态库：Windows 为 `ffmpeg.dll`，Linux 为 `libffmpeg.so`，macOS 为
+`libffmpeg.dylib`。
 
-程序启动时会先加载仓库根、可执行文件目录和当前目录的 `.env`（后者覆盖前者），
-因此可以在 `.env` 中设置 `FFMPEG_LIB`、`GOFFMPEG_MEDIA_DIR` 等变量。
+素材目录的优先级为：`-media-dir`、`GOFFMPEG_MEDIA_DIR`，都未设置时默认为当前
+目录（`.`）。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `FFMPEG_LIB` | 动态库路径（推荐名称） |
+| `FFMPEG_DLL` | `FFMPEG_LIB` 的旧名，仍然兼容 |
+| `GOFFMPEG_MEDIA_DIR` | 默认测试素材目录（扫描 MP4/JPEG/PNG 输入） |
+
+### 自动加载 `.env`
+
+程序启动时会先加载 `.env`，读取顺序为：仓库根（向上查找 `build.zig`）、可执行
+文件所在目录、当前工作目录。后加载的文件覆盖先前的同名变量，因此当前目录优先级
+最高。
+
+加载到的变量会注入进程环境，所以 `FFMPEG_LIB`、`FFMPEG_DLL`、
+`GOFFMPEG_MEDIA_DIR` 都可以直接写在 `.env` 里，无需在每个 shell 中设置。支持空行、
+`#` 注释、可选的 `export` 前缀以及单/双引号包裹的值。示例
+`tests/goffmpeg/.env`：
+
+```dotenv
+GOFFMPEG_MEDIA_DIR=C:\media\videos
+FFMPEG_DLL=C:\path\to\zig-out\windows-x86_64-gnu\bin\ffmpeg.dll
+```
 
 ### 调用示例
 
@@ -465,6 +513,22 @@ image, err := api.CompressImage(inputJPEG, outputJPEG, ffmpeg.ImageOptions{
      `#if CONFIG_UNIX_PROTOCOL` 中，以便 Windows 也能构建
 6. 根据 `$HOME/local/ffmpeg/include` 中实际存在的文件，更新 `build.zig` 的
    `headers` 列表。
+
+### 计划中：`zigdeps update`
+
+以下为计划中的 Go 子命令，尚未实现。`zigdeps update` 用于把上面的人工步骤自动化：
+
+- 拉取上游新的 FFmpeg tag，并本地化随包附带的 C/C++ 依赖目录；
+- 合并上游改动，按本包的规则处理文件冲突（已删除的文件保持删除、保留本包的
+  `README.md` 和 `.gitignore`、保留兄弟文件之间的 `#include` 路径、复查冲突
+  标记）；
+- 重新生成 `build.zig` 中的 `all_sources` 列表、configure 生成的 `*_list.c`
+  文件以及 `headers` 列表；
+- 用 `configure` 编译上游，并对比各目标下的 `config.h`、`config_components.h`
+  和 `avconfig.h`，标出必须由 `build.zig` 按目标决定而不是硬编码的条目。
+
+目标是让 LLM agent 通过同一条命令驱动 zigdeps，定时完成 `build.zig` 与仓库内
+上游代码的维护，并以本节规则作为执行契约。
 
 ## 许可证
 

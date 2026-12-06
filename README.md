@@ -72,6 +72,15 @@ go build -o ..\..\zigdeps.exe .
 > Running `go build ./tools/zigdeps` from the repository root does not work: the
 > root has no `go.mod`.
 
+### Why a Go helper
+
+Under a proxy, Zig's built-in `zig fetch` proved unreliable: TLS handshakes timed
+out and connections dropped intermittently. zigdeps therefore downloads
+dependencies with Go's standard TLS/HTTP client, which is stable in that
+environment. To stay portable, no per-platform helper binaries or shell scripts
+are shipped; Go is used because it is cross-platform and already part of this
+project's tooling (`tests/goffmpeg`).
+
 ### Quick start
 
 ```powershell
@@ -86,10 +95,17 @@ $Env:http_proxy  = $Env:https_proxy
 # Download the dependencies and generate the openh264 Zig package
 .\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
 
-# Write and run the cross-platform build scripts
+# Write the default build script and run it
 .\zigdeps.exe init-script -root .
 .\zigdeps.exe build -root .
 ```
+
+`zigdeps` loads `.env` from the current directory automatically, so proxy
+settings (and any other variable) can be kept there instead of the shell.
+
+`init-script` stores four build commands in `scripts.default`; `build` without a
+name runs that script, so the single `build` call above produces the Windows,
+Linux and macOS libraries one after another under `zig-out/<platform>/`.
 
 ### Commands
 
@@ -207,7 +223,17 @@ expanded by zigdeps instead of by PowerShell.
 .\zigdeps.exe build -root . package            # run scripts.package
 ```
 
-`init-script` writes four cross-platform build commands into `scripts.default`.
+`init-script` writes four cross-platform build commands into `scripts.default`:
+
+```text
+zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast --prefix zig-out/windows-x86_64-gnu
+zig build -Dtarget=x86_64-linux-gnu  -Doptimize=ReleaseFast --prefix zig-out/linux-x86_64
+zig build -Dtarget=x86_64-macos      -Doptimize=ReleaseFast --prefix zig-out/macos-x86_64
+zig build -Dtarget=aarch64-macos     -Doptimize=ReleaseFast --prefix zig-out/macos-aarch64
+```
+
+`.\zigdeps.exe build -root .` runs `scripts.default` (the name is optional when
+it is `default`), producing all four libraries in one sequential pass.
 `add-script` appends to an existing string or list; object scripts must be
 edited manually.
 
@@ -361,26 +387,32 @@ not use cgo, so it can load a prebuilt `ffmpeg.dll`, `libffmpeg.so` or
 
 ```powershell
 cd tests\goffmpeg
-go build -o ffmpegtest.exe .\cmd\ffmpegtest
+go build -o goffmpeg.exe .\cmd\
 
 # Video + JPEG + PNG end-to-end test
-.\ffmpegtest.exe -dll ..\..\..\zig-out\bin\ffmpeg.dll -mode all
+.\goffmpeg.exe -dll ..\..\..\zig-out\bin\ffmpeg.dll -mode all
 
 # Video only, custom bitrate and width
-.\ffmpegtest.exe -mode video -video <input.mp4> -bitrate 800000 -max-width 1280
+.\goffmpeg.exe -mode video -video <input.mp4> -bitrate 800000 -max-width 1280
 
 # Images only
-.\ffmpegtest.exe -mode image -image <input.jpg> -quality 8 -png-level 9
+.\goffmpeg.exe -mode image -image <input.jpg> -quality 8 -png-level 9
 ```
 
-When `-dll` is omitted, the program auto-detects the platform library
-(`ffmpeg.dll` on Windows, `libffmpeg.so` on Linux, `libffmpeg.dylib` on macOS)
-under `zig-out/`, including the per-platform `--prefix` directories. The
-`FFMPEG_LIB` (or legacy `FFMPEG_DLL`) environment variable also works.
+The `-dll` flag has the highest priority. When it is omitted, the program checks
+`FFMPEG_LIB`, then the legacy `FFMPEG_DLL`, and finally auto-detects the platform
+library (`ffmpeg.dll` on Windows, `libffmpeg.so` on Linux, `libffmpeg.dylib` on
+macOS) under `zig-out/`, including per-platform `--prefix` directories such as
+`zig-out/windows-x86_64-gnu/bin/` and `zig-out/linux-x86_64/lib/`.
 
-Before doing anything else, `ffmpegtest` loads `.env` from the repository root,
-the executable directory and the current directory (later files override earlier
-ones), so `FFMPEG_LIB` and `GOFFMPEG_MEDIA_DIR` can be set there.
+The media directory is `-media-dir`, then `GOFFMPEG_MEDIA_DIR`, then the current
+directory (`.`) as the default.
+
+| Variable | Purpose |
+| --- | --- |
+| `FFMPEG_LIB` | Path to the shared library (preferred name) |
+| `FFMPEG_DLL` | Legacy alias for `FFMPEG_LIB` |
+| `GOFFMPEG_MEDIA_DIR` | Default directory scanned for test MP4/JPEG/PNG inputs |
 
 Linux/macOS:
 
@@ -398,6 +430,25 @@ LD_LIBRARY_PATH=/path/to/zig-out/linux-x86_64/lib \
 Useful flags: `-media-dir` (input directory), `-out` (output directory),
 `-max-width`, `-bitrate`, `-quality` (JPEG 1..31), `-png-level` (0..9),
 `-log-level`.
+
+### Automatic `.env` loading
+
+Before anything else, the program loads `.env` from three locations. Later files
+override earlier keys, so the current directory wins:
+
+1. the repository root (located by walking up to `build.zig`)
+2. the directory containing the executable
+3. the current working directory (highest priority)
+
+Loaded values are injected into the process environment, so `FFMPEG_LIB`,
+`FFMPEG_DLL` and `GOFFMPEG_MEDIA_DIR` can all be set there instead of the shell.
+Blank lines, `#` comments, an optional `export` prefix and single/double quoted
+values are supported. Example `tests/goffmpeg/.env`:
+
+```dotenv
+GOFFMPEG_MEDIA_DIR=C:\media\videos
+FFMPEG_DLL=C:\path\to\zig-out\windows-x86_64-gnu\bin\ffmpeg.dll
+```
 
 ### Calling the package
 
@@ -496,6 +547,26 @@ released upstream.
      in `#if CONFIG_UNIX_PROTOCOL` so the list also builds for Windows
 6. Update the `headers` list in `build.zig` based on what files are present in
    `$HOME/local/ffmpeg/include`.
+
+### Planned: `zigdeps update`
+
+The following is a planned Go command, not implemented yet. `zigdeps update` is
+intended to automate the manual steps above:
+
+- fetch the new upstream FFmpeg tag and localize the bundled C/C++ dependency
+  trees;
+- merge the upstream changes and handle file conflicts using this package's
+  rules (keep deleted files deleted, keep `README.md` and `.gitignore`, preserve
+  the sibling `#include` paths, re-check conflict markers);
+- regenerate the `all_sources` list, the configure-generated `*_list.c` files
+  and the `headers` list in `build.zig`;
+- build upstream with `configure` and diff `config.h`, `config_components.h` and
+  `avconfig.h` across targets, flagging every entry that `build.zig` must decide
+  per target instead of hardcoding.
+
+The goal is to let an LLM agent drive `zigdeps` through the same command and
+maintain both `build.zig` and the vendored upstream sources on a scheduled
+basis, using the rules in this section as its contract.
 
 ## License
 
