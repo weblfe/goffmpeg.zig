@@ -172,6 +172,8 @@ func runSequential(root, key string, commands []string) error {
 
 		cmd := shellCommand(line)
 		cmd.Dir = root
+		// 将当前进程环境变量传递给子进程
+		cmd.Env = os.Environ()
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
