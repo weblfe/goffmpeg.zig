@@ -21,8 +21,8 @@ type State struct {
 	// GeneratedAt is the UTC RFC3339 timestamp of the last run.
 	GeneratedAt string `json:"generated_at"`
 
-	// ProjectRoot 是项目根的绝对路径。
-	// ProjectRoot is the absolute project root.
+	// ProjectRoot 是项目根相对当前工作目录的路径，只记录相对目录。
+	// ProjectRoot is the project root relative to the working directory.
 	ProjectRoot string `json:"project_root"`
 
 	// Dependencies 是根清单的依赖镜像，方便直接查看。

@@ -54,7 +54,7 @@ func Fetch(ctx context.Context, opt Options) error {
 	}
 	st.Version = 1
 	st.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
-	st.ProjectRoot = opt.Root
+	st.ProjectRoot = relToCwd(opt.Root)
 
 	client, err := newHTTPClient(opt.Proxy, opt.Timeout)
 	if err != nil {

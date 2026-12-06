@@ -86,6 +86,25 @@ func relSlash(root, p string) string {
 	return filepath.ToSlash(r)
 }
 
+// relToCwd 返回 abs 相对当前工作目录的路径（正斜杠）。
+//
+// 状态文件里的 project_root 只记录相对目录，避免把某个人的绝对路径写死；
+// 无法计算时退化为 "."。
+//
+// relToCwd returns abs relative to the current working directory. project_root
+// is stored as a relative path so the state file stays portable.
+func relToCwd(abs string) string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	rel, err := filepath.Rel(cwd, abs)
+	if err != nil {
+		return "."
+	}
+	return filepath.ToSlash(rel)
+}
+
 // writeFileAtomic 先写临时文件再重命名，避免中途失败留下半个文件。
 // writeFileAtomic writes to a temporary file and renames it into place.
 func writeFileAtomic(path string, data []byte) error {
