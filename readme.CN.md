@@ -130,6 +130,153 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 .\zigdeps.exe fetch -root .   # 复用已记录的生成参数
 ```
 
+## 为 Linux / macOS / Windows 编译动态库
+
+### 工具依赖
+
+| 依赖 | 说明 |
+| --- | --- |
+| Zig | 0.18.0-dev（实测 `0.18.0-dev.1452+1261d08ff`），不需要系统 C/C++ 编译器。 |
+| Git + 网络 | 首次构建会抓取 Zig 包依赖；可先用 `zigdeps fetch` 本地化，便于离线构建。 |
+| NASM | 作为 Zig 包依赖由 Zig 自动构建，无需系统安装 NASM。 |
+| 代理 | 直连 GitHub / Codeberg 受限时设置 `https_proxy` / `http_proxy`。 |
+| Shell | 示例使用 PowerShell，其它 shell 同理。 |
+
+### 命令
+
+```powershell
+# Windows x86_64（GNU ABI，产出 ffmpeg.dll）
+zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
+
+# Linux x86_64（glibc）
+zig build -Dtarget=x86_64-linux-gnu -Doptimize=ReleaseFast --prefix zig-out/linux-x86_64
+
+# macOS Apple Silicon
+zig build -Dtarget=aarch64-macos -Doptimize=ReleaseFast --prefix zig-out/macos-aarch64
+
+# macOS Intel
+zig build -Dtarget=x86_64-macos -Doptimize=ReleaseFast --prefix zig-out/macos-x86_64
+```
+
+可选的依赖本地化（避免 `zig build` 期间访问网络）：
+
+```powershell
+$Env:https_proxy = "http://127.0.0.1:63378"
+$Env:http_proxy  = $Env:https_proxy
+.\zigdeps.exe fetch -root .
+```
+
+### 产物
+
+| 平台 | 动态库 | 静态库 | 可执行文件 |
+| --- | --- | --- | --- |
+| Windows | `zig-out/bin/ffmpeg.dll` + `zig-out/lib/ffmpeg.lib` | `ffmpeg_static.lib` | `show_metadata_{c,static,zig}.exe` |
+| Linux | `zig-out/linux-x86_64/lib/libffmpeg.so` | `libffmpeg_static.a` | `show_metadata_{c,static,zig}` |
+| macOS | `libffmpeg.dylib` | `libffmpeg_static.a` | `show_metadata_{c,static,zig}` |
+
+公开头文件安装到 `include/`。调试构建使用 `-Doptimize=Debug` 并指定独立的
+`--prefix`，例如 `--prefix zig-out/debug`。
+
+### 说明
+
+- 所有 `libav*` 库会合并为一个动态库。
+- ELF 目标使用 `ffmpeg.map` 把内部符号本地化（等价 `-Wl,-Bsymbolic`），并为
+  x86 汇编定义 `PIC`。
+- `neontest.c` 已禁用，因为它依赖仅测试使用的 `--wrap` 链接参数。
+- 交叉编译产物不能在构建主机上直接运行：Linux 可用 WSL 测试，macOS 需要真机。
+
+快速验证：
+
+```powershell
+# Windows
+.\zig-out\bin\show_metadata_c.exe .\sample.mp4
+
+# Linux（WSL）
+LD_LIBRARY_PATH=zig-out/linux-x86_64/lib \
+  ./zig-out/linux-x86_64/bin/show_metadata_c /mnt/c/path/sample.mp4
+```
+
+## 从 Go 调用库（tests/goffmpeg）
+
+`tests/goffmpeg` 是一个独立的 Go 测试程序，通过 C ABI 使用
+[purego](https://github.com/ebitengine/purego) 调用构建出的库。它不使用 cgo，
+因此可以直接加载预编译的 `ffmpeg.dll` / `libffmpeg.so`。
+
+### 编译与运行
+
+```powershell
+cd tests\goffmpeg
+go build -o ffmpegtest.exe .\cmd\ffmpegtest
+
+# 视频 + JPEG + PNG 全量测试
+.\ffmpegtest.exe -dll ..\..\..\zig-out\bin\ffmpeg.dll -mode all
+
+# 仅视频，自定义码率与宽度
+.\ffmpegtest.exe -mode video -video <input.mp4> -bitrate 800000 -max-width 1280
+
+# 仅图片
+.\ffmpegtest.exe -mode image -image <input.jpg> -quality 8 -png-level 9
+```
+
+Linux / macOS：
+
+```powershell
+$Env:GOOS = "linux"; $Env:GOARCH = "amd64"
+go build -o ffmpegtest_linux .\cmd\ffmpegtest
+Remove-Item Env:GOOS, Env:GOARCH
+# macOS 使用 GOOS=darwin GOARCH=arm64（Intel 用 amd64）。
+
+# 在 WSL 中
+LD_LIBRARY_PATH=/path/to/zig-out/linux-x86_64/lib \
+  ./ffmpegtest_linux -dll /path/to/zig-out/linux-x86_64/lib/libffmpeg.so -mode all
+```
+
+常用参数：`-media-dir`（素材目录）、`-out`（输出目录）、`-max-width`、
+`-bitrate`、`-quality`（JPEG 1..31）、`-png-level`（0..9）、`-log-level`。
+
+### 调用示例
+
+```go
+api, err := ffmpeg.Open(`..\..\..\zig-out\bin\ffmpeg.dll`)
+if err != nil {
+    log.Fatal(err)
+}
+defer api.Close()
+
+video, err := api.CompressVideo(inputMP4, outputMP4, ffmpeg.VideoOptions{
+    MaxWidth: 1280,
+    Bitrate:  800000,
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+image, err := api.CompressImage(inputJPEG, outputJPEG, ffmpeg.ImageOptions{
+    Quality:             8, // MJPEG 量化参数
+    PNGCompressionLevel: 9, // PNG 输出时使用
+})
+```
+
+### 原理
+
+- **符号绑定**：`purego.RegisterFunc` 把 C 函数指针绑定到 Go 函数变量。
+  Windows 使用 `LoadLibrary` / `GetProcAddress`；Linux/macOS 使用
+  `purego.Dlopen` / `Dlsym`。
+- **结构体访问**：同一 ABI 下 FFmpeg 的结构体布局是稳定的。测试程序使用的
+  偏移来自 `layout/probe.c`（`AVFrame`、`AVPacket`、`AVCodecContext`、
+  `AVFormatContext`、`AVStream`），通过 `unsafe.Pointer` 读写。
+- **视频链路**：`avformat_open_input` → `avformat_find_stream_info` →
+  `avcodec_send_packet` / `avcodec_receive_frame` 解码 → `sws_scale` →
+  `libopenh264` 编码 → `av_interleaved_write_frame` 写入 MP4；音频只做
+  remux，不重新编码。
+- **图片链路**：按文件魔数识别格式；JPEG 使用 `mjpeg` + `YUVJ420P`，PNG 使用
+  `png` + `RGB24`/`RGBA` 和 `compression_level`；编码后的 packet 直接写成
+  `.jpg` / `.png` 文件。
+- **时间戳**：在 Go 中用 `math/big` 重新实现 `av_rescale_q`，避免通过 purego
+  按值传递结构体。
+- **限制**：视频输出固定为 `libopenh264` 的 H.264；音频仅 remux；图片输出为
+  JPEG 或 PNG；本仓库不包含官方 `ffmpeg` 命令行前端。
+
 ## 更新流程
 
 上游发布新 FFmpeg 版本时，按以下步骤更新本包。

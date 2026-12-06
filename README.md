@@ -136,6 +136,161 @@ runs rebuild the package without repeating `-gen`:
 .\zigdeps.exe fetch -root .   # reuses the recorded generation parameters
 ```
 
+## Building dynamic libraries (Linux / macOS / Windows)
+
+### Tool requirements
+
+| Requirement | Notes |
+| --- | --- |
+| Zig | 0.18.0-dev (tested with `0.18.0-dev.1452+1261d08ff`). No system C/C++ compiler is needed. |
+| Git + network | The first build fetches the Zig package dependencies. You can pre-download them with `zigdeps fetch` for offline builds. |
+| NASM | Provided as a Zig package dependency and built by Zig; a system NASM installation is not required. |
+| Proxy | Set `https_proxy` / `http_proxy` when direct access to GitHub/Codeberg is blocked. |
+| Shell | Examples use PowerShell; the same commands work in any shell. |
+
+### Commands
+
+```powershell
+# Windows x86_64 (GNU ABI, produces ffmpeg.dll)
+zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
+
+# Linux x86_64 (glibc)
+zig build -Dtarget=x86_64-linux-gnu -Doptimize=ReleaseFast --prefix zig-out/linux-x86_64
+
+# macOS Apple Silicon
+zig build -Dtarget=aarch64-macos -Doptimize=ReleaseFast --prefix zig-out/macos-aarch64
+
+# macOS Intel
+zig build -Dtarget=x86_64-macos -Doptimize=ReleaseFast --prefix zig-out/macos-x86_64
+```
+
+Optional dependency localization (avoids network access during `zig build`):
+
+```powershell
+$Env:https_proxy = "http://127.0.0.1:63378"
+$Env:http_proxy  = $Env:https_proxy
+.\zigdeps.exe fetch -root .
+```
+
+### Outputs
+
+| Platform | Dynamic library | Static library | Executables |
+| --- | --- | --- | --- |
+| Windows | `zig-out/bin/ffmpeg.dll` + `zig-out/lib/ffmpeg.lib` | `ffmpeg_static.lib` | `show_metadata_{c,static,zig}.exe` |
+| Linux | `zig-out/linux-x86_64/lib/libffmpeg.so` | `libffmpeg_static.a` | `show_metadata_{c,static,zig}` |
+| macOS | `libffmpeg.dylib` | `libffmpeg_static.a` | `show_metadata_{c,static,zig}` |
+
+Public headers are installed under `include/`. Debug builds use
+`-Doptimize=Debug` and a separate `--prefix`, for example
+`--prefix zig-out/debug`.
+
+### Notes
+
+- All `libav*` libraries are combined into one shared library.
+- On ELF targets the build uses `ffmpeg.map` to localize internal symbols
+  (equivalent to `-Wl,-Bsymbolic`) and defines `PIC` for x86 assembly.
+- `neontest.c` files are disabled because they require the test-only
+  `--wrap` linker option.
+- Cross-compiled binaries cannot run on the build host. Linux binaries can be
+  tested with WSL; macOS binaries require a macOS machine.
+
+Quick verification:
+
+```powershell
+# Windows
+.\zig-out\bin\show_metadata_c.exe .\sample.mp4
+
+# Linux (WSL)
+LD_LIBRARY_PATH=zig-out/linux-x86_64/lib \
+  ./zig-out/linux-x86_64/bin/show_metadata_c /mnt/c/path/sample.mp4
+```
+
+## Calling the library from Go (`tests/goffmpeg`)
+
+`tests/goffmpeg` is a standalone Go test program that calls the built library
+through the C ABI using [purego](https://github.com/ebitengine/purego). It does
+not use cgo, so it can load a prebuilt `ffmpeg.dll` / `libffmpeg.so`
+directly.
+
+### Build and run
+
+```powershell
+cd tests\goffmpeg
+go build -o ffmpegtest.exe .\cmd\ffmpegtest
+
+# Video + JPEG + PNG end-to-end test
+.\ffmpegtest.exe -dll ..\..\..\zig-out\bin\ffmpeg.dll -mode all
+
+# Video only, custom bitrate and width
+.\ffmpegtest.exe -mode video -video <input.mp4> -bitrate 800000 -max-width 1280
+
+# Images only
+.\ffmpegtest.exe -mode image -image <input.jpg> -quality 8 -png-level 9
+```
+
+Linux/macOS:
+
+```powershell
+$Env:GOOS = "linux"; $Env:GOARCH = "amd64"
+go build -o ffmpegtest_linux .\cmd\ffmpegtest
+Remove-Item Env:GOOS, Env:GOARCH
+# For macOS use GOOS=darwin GOARCH=arm64 (or amd64 on Intel).
+
+# In WSL
+LD_LIBRARY_PATH=/path/to/zig-out/linux-x86_64/lib \
+  ./ffmpegtest_linux -dll /path/to/zig-out/linux-x86_64/lib/libffmpeg.so -mode all
+```
+
+Useful flags: `-media-dir` (input directory), `-out` (output directory),
+`-max-width`, `-bitrate`, `-quality` (JPEG 1..31), `-png-level` (0..9),
+`-log-level`.
+
+### Calling the package
+
+```go
+api, err := ffmpeg.Open(`..\..\..\zig-out\bin\ffmpeg.dll`)
+if err != nil {
+    log.Fatal(err)
+}
+defer api.Close()
+
+video, err := api.CompressVideo(inputMP4, outputMP4, ffmpeg.VideoOptions{
+    MaxWidth: 1280,
+    Bitrate:  800000,
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+image, err := api.CompressImage(inputJPEG, outputJPEG, ffmpeg.ImageOptions{
+    Quality:             8, // MJPEG quantizer
+    PNGCompressionLevel: 9, // used for PNG output
+})
+```
+
+### How it works
+
+- **Symbol binding**: `purego.RegisterFunc` maps C function pointers to Go
+  function variables. Windows uses `LoadLibrary`/`GetProcAddress`; Linux and
+  macOS use `purego.Dlopen`/`Dlsym`.
+- **Struct access**: FFmpeg struct layouts are stable for a given ABI. The
+  offsets used by the test program were measured with `layout/probe.c`
+  (`AVFrame`, `AVPacket`, `AVCodecContext`, `AVFormatContext`, `AVStream`) and
+  are applied with `unsafe.Pointer`.
+- **Video path**: `avformat_open_input` → `avformat_find_stream_info` →
+  `avcodec_send_packet`/`avcodec_receive_frame` decode → `sws_scale` →
+  `libopenh264` encode → `av_interleaved_write_frame` into MP4. Audio is
+  remuxed without re-encoding.
+- **Image path**: format is detected from the file magic; JPEG uses `mjpeg`
+  with `YUVJ420P`, PNG uses `png` with `RGB24`/`RGBA` and
+  `compression_level`. The encoded packet is written directly as a `.jpg` or
+  `.png` file.
+- **Timestamps**: `av_rescale_q` is reimplemented in Go (using `math/big`) to
+  avoid passing structures by value through purego.
+- **Limitations**: output video is H.264 via `libopenh264`; audio is remuxed
+  only; image output is JPEG or PNG; there is no official `ffmpeg` command-line
+  frontend in this repository.
+
 ## Update Process
 
 These are the instructions to update this package when a new FFmpeg version is
