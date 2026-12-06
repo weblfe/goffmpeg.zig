@@ -1,0 +1,4 @@
+# Go 工具构建产物 / Go tool build artifacts
+/ffdeps
+/ffdeps.exe
+*.exe

@@ -1,0 +1,156 @@
+// ffdeps 是修复 Zig 构建时网络依赖抓取失败的小工具。
+//
+// ffdeps localizes build.zig.zon network dependencies:
+//   - git+https://...  -> 克隆到本地 deps/<name>，改写为 .path = "deps/<name>"
+//   - https://...tar.gz -> 下载到本地 deps/<name>.tar.gz，改写为本地 url
+//   - 原始信息全部记录到项目根的 build.zig.zon.json
+//
+// 用法 / usage:
+//
+//	ffdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
+//	ffdeps restore [-root .]
+//	ffdeps list    [-root .]
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/allyourcodebase/ffmpeg/tools/internal/deps"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+
+	var err error
+	switch os.Args[1] {
+	case "fetch":
+		err = cmdFetch(os.Args[2:])
+	case "restore":
+		err = cmdRestore(os.Args[2:])
+	case "list", "ls":
+		err = cmdList(os.Args[2:])
+	case "help", "-h", "--help":
+		usage()
+		return
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// commonFlags 是三个子命令共享的参数。
+// commonFlags are the flags shared by all subcommands.
+type commonFlags struct {
+	root    string
+	depsDir string
+	proxy   string
+	zon     string
+	state   string
+	timeout time.Duration
+}
+
+func addCommon(fs *flag.FlagSet, cf *commonFlags) {
+	cf.proxy = deps.DefaultProxy()
+	fs.StringVar(&cf.root, "root", ".", "项目根目录 / project root")
+	fs.StringVar(&cf.depsDir, "deps", "deps", "依赖目录，相对每个清单 / deps dir per manifest")
+	fs.StringVar(&cf.proxy, "proxy", cf.proxy, "HTTP(S) 代理 / proxy URL (默认读取 http_proxy/https_proxy)")
+	fs.StringVar(&cf.zon, "zon", "build.zig.zon", "清单文件名 / manifest file name")
+	fs.StringVar(&cf.state, "state", "build.zig.zon.json", "状态文件名 / state file name")
+	fs.DurationVar(&cf.timeout, "timeout", 10*time.Minute, "单次 git/HTTP 操作超时 / per-operation timeout")
+}
+
+func (cf *commonFlags) options(dryRun, force, keepGit bool) deps.Options {
+	return deps.Options{
+		Root:      cf.root,
+		DepsDir:   cf.depsDir,
+		Proxy:     cf.proxy,
+		Force:     force,
+		KeepGit:   keepGit,
+		DryRun:    dryRun,
+		Timeout:   cf.timeout,
+		ZonName:   cf.zon,
+		StateName: cf.state,
+	}
+}
+
+func cmdFetch(args []string) error {
+	fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
+	cf := &commonFlags{}
+	addCommon(fs, cf)
+	force := fs.Bool("force", false, "重新下载已存在的依赖 / re-download existing deps")
+	keepGit := fs.Bool("keep-git", false, "保留克隆目录的 .git / keep .git directories")
+	dryRun := fs.Bool("dry-run", false, "只打印计划，不下载不写文件 / plan only")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	// Ctrl+C 可取消整个递归过程；单次操作超时由 HTTP Client 与 cloneGit 控制。
+	// Ctrl+C cancels the whole run; per-operation timeouts are enforced below.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	return deps.Fetch(ctx, cf.options(*dryRun, *force, *keepGit))
+}
+
+func cmdRestore(args []string) error {
+	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	cf := &commonFlags{}
+	addCommon(fs, cf)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return deps.Restore(cf.options(false, false, false))
+}
+
+func cmdList(args []string) error {
+	fs := flag.NewFlagSet("list", flag.ContinueOnError)
+	cf := &commonFlags{}
+	addCommon(fs, cf)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return deps.List(cf.options(false, false, false))
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `ffdeps - 本地化 Zig 项目的网络依赖 / localize Zig network dependencies
+
+用法 / usage:
+  ffdeps fetch   [flags]   下载并改写 build.zig.zon（默认）
+  ffdeps restore [flags]   根据 build.zig.zon.json 恢复原始清单
+  ffdeps list    [flags]   查看当前依赖状态
+  ffdeps help              显示本帮助
+
+通用参数 / common flags:
+  -root string      项目根目录，默认 "." / project root
+  -deps string      每个清单下的依赖目录，默认 "deps"
+  -proxy string     HTTP(S) 代理；默认读取 http_proxy / https_proxy
+  -zon string       清单文件名，默认 "build.zig.zon"
+  -state string     状态文件名，默认 "build.zig.zon.json"
+  -timeout duration 单次操作超时，默认 10m
+
+fetch 专用参数 / fetch-only flags:
+  -force       删除并重新下载已存在的依赖
+  -keep-git    保留克隆目录的 .git
+  -dry-run     只打印计划，不写文件
+
+示例 / examples:
+  $env:https_proxy = "http://127.0.0.1:63378"
+  ffdeps fetch -root . -proxy $env:https_proxy
+  ffdeps fetch -root . -dry-run
+  ffdeps restore -root .
+`)
+}

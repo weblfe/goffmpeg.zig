@@ -23,16 +23,20 @@
         },
 
         .libmp3lame = .{
-            .url = "https://github.com/andrewrk/libmp3lame/archive/b2322045e93dc0361006fdc736b9617522b00cd6.tar.gz",
+            .url = "deps/libmp3lame.tar.gz",
             .hash = "libmp3lame-3.100.1-7-67wlF2CxEwDWlVOMMLBNPbnDi5kE2OmH0azUHU2Y4DZY",
         },
         .libvorbis = .{
-            .url = "git+https://codeberg.org/allyourcodebase/libvorbis#410cdd66bd207aef0d248475dbed3cf7ca1eb9d4",
+            .url = "deps/libvorbis.tar.gz",
             .hash = "libvorbis-0.0.0+1.3.7-1wt9j_QPAADVure94TG4ecBMLD8eIAzWd6ZxVOmBBPCu",
         },
         .libogg = .{
-            .url = "git+https://codeberg.org/allyourcodebase/libogg#4accc2e0c6710e07a5070ac3bf0a9a319f9da6a6",
+            .url = "deps/libogg.tar.gz",
             .hash = "libogg-0.0.0+1.3.7-0KP-foYNAAAaj0YJOwRQs7kTN-ivzRMYTjtKzr6Apelj",
+        },
+        .openh264 = .{
+            .url = "deps/openh264.tar.gz",
+            .hash = "openh264-2.7.0-ACxDfO8AZQCFYOzfU37sDqxKndf6UbvsoQeJWxh3PzLt",
         },
 
         // This is used to compile some assembly files into object files for x86.
@@ -58,6 +62,7 @@
         "build.zig",
         "build.zig.zon",
         "compat",
+        "deps",
         "libavcodec",
         "libavdevice",
         "libavfilter",

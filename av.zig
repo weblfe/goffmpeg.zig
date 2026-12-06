@@ -1,4 +1,4 @@
-const std = @import("std");
+﻿const std = @import("std");
 const assert = std.debug.assert;
 
 /// Prefer `FormatContext.alloc`.
@@ -256,7 +256,7 @@ pub const freep = av_freep;
 /// either pts or dts.
 pub const NOPTS_VALUE: i64 = @bitCast(@as(u64, 0x8000000000000000));
 
-pub const OPT_SEARCH = packed struct(c_int) {
+pub const OPT_SEARCH = bitpack struct(c_int) {
     CHILDREN: bool = false,
     FAKE_OBJ: bool = false,
     _: u30 = 0,
@@ -280,7 +280,7 @@ pub const LOG = enum(c_int) {
 
 pub fn wrap(averror: c_int) Error!c_uint {
     if (averror >= 0) return @intCast(averror);
-    const E = std.posix.E;
+    const E = std.c.E;
     return switch (averror) {
         0 => unreachable, // handled above
 
@@ -1300,7 +1300,7 @@ pub const Dictionary = opaque {
     };
 
     /// Flags that influence behavior of the matching of keys or insertion to the dictionary.
-    pub const Flags = packed struct(c_int) {
+    pub const Flags = bitpack struct(c_int) {
         /// Only get an entry with exact-case key match. Only relevant in get().
         MATCH_CASE: bool = false,
         /// Return first entry in a dictionary whose first part corresponds to
@@ -2062,7 +2062,7 @@ pub const Channel = enum(c_int) {
     AMBISONIC_END = 2047,
 };
 
-pub const SEEK = packed struct(c_int) {
+pub const SEEK = bitpack struct(c_int) {
     mode: Mode,
     padding1: u14 = 0,
     SIZE: bool,
@@ -3429,7 +3429,7 @@ pub const FilterContext = extern struct {
     pub const buffersink_set_frame_size = av_buffersink_set_frame_size;
 };
 
-pub const BUFFERSINK_FLAG = packed struct(c_uint) {
+pub const BUFFERSINK_FLAG = bitpack struct(c_uint) {
     /// Tell `FilterContext.buffersink_get_frame_flags` to read video/samples
     /// buffer reference, but not remove it from the buffer. This is useful if you
     /// need only to read a video/samples buffer, without to fetch it.
@@ -3651,7 +3651,7 @@ pub const TXType = enum(c_uint) {
     }
 };
 
-pub const TXFlags = packed struct(u64) {
+pub const TXFlags = bitpack struct(u64) {
     INPLACE: bool = false,
     UNALIGNED: bool = false,
     FULL_IMDCT: bool = false,
@@ -3734,7 +3734,7 @@ pub const IAMFAudioElement = opaque {};
 pub const IAMFMixPresentation = opaque {};
 
 pub const sws = struct {
-    pub const Flags = packed struct(c_int) {
+    pub const Flags = bitpack struct(c_int) {
         FAST_BILINEAR: bool = false,
         BILINEAR: bool = false,
         BICUBIC: bool = false,
