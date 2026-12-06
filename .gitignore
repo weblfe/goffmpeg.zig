@@ -3,5 +3,5 @@
 /zig-pkg/
 /.screenshots/
 /.tmp_*/
-deps/
-tests/
+/deps/
+/tests/output/

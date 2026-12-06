@@ -39,7 +39,9 @@
 #include "h264_mvpred.h"
 #include "mpegutils.h"
 
-#if ARCH_X86
+/* 同 cabac_functions.h：Win64 构建下禁用 x86 CABAC 内联汇编。 */
+/* Same as cabac_functions.h: disable x86 CABAC inline asm on Win64. */
+#if ARCH_X86 && 0
 #include "x86/h264_cabac.c"
 #elif ARCH_LOONGARCH64
 #include "loongarch/h264_cabac.c"

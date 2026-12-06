@@ -493,3 +493,28 @@ go build -o ffdeps.exe ./cli
 - 工具代码位于 `tools/cli` 与 `tools/internal/{zon,deps}`，含中英文注释与单元测试。
 
 更多使用说明见 `AGENT.md` / `CLAUDE.md` / `DEEPSEEK.md`。
+
+---
+
+## 12. Win64 原生视频解码器修复（CABAC 内联汇编）
+
+`tests/goffmpeg` 通过 purego 调用 DLL 时发现：原生 H.264/HEVC 解码会在
+`avcodec_send_packet` 崩溃。纯 C 程序复现后，用 PDB + llvm-symbolizer 定位到：
+
+```
+get_cabac_inline_x86
+  libavcodec/x86/cabac.h:199
+```
+
+根因是 x86 CABAC 内联汇编在 Zig/Clang 的 `x86_64-windows-gnu`（COFF）目标下
+不可靠。修复方式为跳过 x86 CABAC 内联汇编，使用 `cabac_functions.h` 的 C 回退：
+
+- `libavcodec/cabac_functions.h`：不包含 `x86/cabac.h`
+- `libavcodec/h264_cabac.c`：不包含 `x86/h264_cabac.c`
+- `libavcodec/x86/h264_cabac.c`：编译单元置空
+
+更干净的等价方案是在 `build.zig` 的 `common_config` 设置
+`.HAVE_INLINE_ASM = false`；本环境因 Windows Defender 拦截新生成的
+`configurer.exe`，改用源码级修复。
+
+完整的测试、定位过程与验证数据见 `tests/goffmpeg/BUG_FIXED.md`。
