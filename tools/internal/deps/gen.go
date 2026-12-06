@@ -20,15 +20,29 @@ import (
 type GenSpec struct {
 	// Name 是 Zig 包名，同时作为静态库 artifact 名。
 	// Name is the Zig package and artifact name.
-	Name string
+	Name string `json:"name"`
 
 	// Version 是写入 build.zig.zon 的版本号。
 	// Version is written to build.zig.zon.
-	Version string
+	Version string `json:"version,omitempty"`
 
 	// Dir 是源码目录，相对项目根或绝对路径。
 	// Dir is the source directory, relative to the project root or absolute.
-	Dir string
+	Dir string `json:"dir"`
+}
+
+// genDirForState 把生成目录统一记录为相对项目根的路径。
+// genDirForState stores the source directory relative to the project root.
+func genDirForState(root, dir string) string {
+	if dir == "" {
+		return dir
+	}
+	if filepath.IsAbs(dir) {
+		if rel, err := filepath.Rel(root, dir); err == nil {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(dir))
 }
 
 // GenResult 描述一次生成结果。

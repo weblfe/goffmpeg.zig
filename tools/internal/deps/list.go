@@ -44,6 +44,16 @@ func List(opt Options) error {
 					name, sd.Kind, sd.LocalPath, shortURL(sd.OriginalURL), lazy)
 			}
 		}
+		if len(st.Generate) > 0 {
+			fmt.Println("generate:")
+			for _, g := range st.Generate {
+				version := ""
+				if g.Version != "" {
+					version = "@" + g.Version
+				}
+				fmt.Printf("  %-16s %s\n", g.Name+version, g.Dir)
+			}
+		}
 		return nil
 	}
 

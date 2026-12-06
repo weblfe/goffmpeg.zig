@@ -511,6 +511,8 @@ go build -o ffdeps.exe ./cli
   - 自动排除 `test/`、`example/`、`build/` 以及 x86/arm/mips 等架构专用目录；
   - 只把 `api/`、`include/` 下的公开头文件安装到依赖的 include 目录；
   - 自动计算 Zig 要求的 fingerprint，生成文件可删除后随时重建。
+  - `-gen` 参数会写入 `build.zig.zon.json` 的 `generate` 字段；之后不带
+    `-gen` 执行 `fetch` 时会复用该记录，自动重建对应包。
 - 工具代码位于 `tools/cli` 与 `tools/internal/{zon,deps}`，含中英文注释与单元测试。
 
 更多使用说明见 `AGENT.md` / `CLAUDE.md` / `DEEPSEEK.md`。

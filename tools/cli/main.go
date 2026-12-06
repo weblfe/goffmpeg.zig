@@ -104,7 +104,7 @@ func cmdFetch(args []string) error {
 	keepGit := fs.Bool("keep-git", false, "保留克隆目录的 .git / keep .git directories")
 	dryRun := fs.Bool("dry-run", false, "只打印计划，不下载不写文件 / plan only")
 	var gens genFlags
-	fs.Var(&gens, "gen", "扫描 C/C++ 生成 Zig 包：name[@version]=dir（可重复）/ generate package from sources")
+	fs.Var(&gens, "gen", "扫描 C/C++ 生成 Zig 包并记录到 state：name[@version]=dir（可重复；省略时使用已记录参数）/ generate package from sources")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

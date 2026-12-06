@@ -48,14 +48,6 @@ func Fetch(ctx context.Context, opt Options) error {
 		return err
 	}
 
-	// 先生成/刷新 C/C++ 依赖的 Zig 包，再遍历清单。
-	// Generate Zig packages for C/C++ trees before walking manifests.
-	for _, spec := range opt.Generate {
-		if _, err := GeneratePackage(spec, opt.Root, opt.Logger, opt.DryRun); err != nil {
-			return err
-		}
-	}
-
 	st, err := LoadState(opt.StatePath())
 	if err != nil {
 		return err
@@ -63,6 +55,28 @@ func Fetch(ctx context.Context, opt Options) error {
 	st.Version = 1
 	st.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
 	st.ProjectRoot = relToCwd(opt.Root)
+
+	// 显式 -gen 会覆盖状态文件中的记录；未显式传入时沿用上次记录，
+	// 这样后续 fetch 可以自动重建 build.zig/build.zig.zon。
+	//
+	// Explicit -gen replaces the recorded list; otherwise reuse the list so
+	// later fetch runs regenerate the same packages automatically.
+	gens := opt.Generate
+	if len(gens) == 0 {
+		gens = st.Generate
+	}
+	for i := range gens {
+		if gens[i].Version == "" {
+			gens[i].Version = "0.0.0"
+		}
+		gens[i].Dir = genDirForState(opt.Root, gens[i].Dir)
+		if _, err := GeneratePackage(gens[i], opt.Root, opt.Logger, opt.DryRun); err != nil {
+			return err
+		}
+	}
+	if len(gens) > 0 {
+		st.Generate = gens
+	}
 
 	client, err := newHTTPClient(opt.Proxy, opt.Timeout)
 	if err != nil {

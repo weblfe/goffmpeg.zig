@@ -25,6 +25,10 @@ type State struct {
 	// ProjectRoot is the project root relative to the working directory.
 	ProjectRoot string `json:"project_root"`
 
+	// Generate 记录需要自动生成 build.zig/build.zig.zon 的 C/C++ 依赖参数。
+	// Generate records dependencies whose Zig package is generated from sources.
+	Generate []GenSpec `json:"generate,omitempty"`
+
 	// Dependencies 是根清单的依赖镜像，方便直接查看。
 	// Dependencies mirrors the root manifest for convenience.
 	Dependencies map[string]*StateDep `json:"dependencies,omitempty"`
