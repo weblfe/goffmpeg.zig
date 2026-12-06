@@ -124,6 +124,14 @@ func RunScript(opt Options, name string) error {
 	if name == "" {
 		name = "default"
 	}
+
+	// 项目根的 .env 注入当前进程环境，脚本及其子进程都能读取。
+	// The project .env is applied to the process so scripts and their child
+	// processes can read it.
+	if err := ApplyDotEnv(opt.Root); err != nil {
+		return err
+	}
+
 	st, err := LoadState(opt.StatePath())
 	if err != nil {
 		return err

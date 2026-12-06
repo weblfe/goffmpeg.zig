@@ -102,6 +102,7 @@ zigdeps init-script [-root .] [-state build.zig.zon.json]
 zigdeps reset   [-root .]      # 等价于 restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
+zigdeps env     [-a KEY=VALUE ...] [-l|--list] [--format txt|json|yaml|toml]
 ```
 
 `build.zig.zon.json` 保存原始依赖条目、`-gen` 参数，以及 `build` 使用的
@@ -211,6 +212,29 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 ```
 
 并发对象会先打印 `[key][子命令]`，全部结束后统一输出各自捕获的结果。
+
+### 环境变量（.env）
+
+zigdeps 启动时读取当前目录的 `.env` 并注入进程环境，依赖下载（git/HTTP）、
+脚本命令等所有子进程都会继承。`build` 还会额外读取 `-root` 目录的 `.env`。
+
+```powershell
+# 创建 .env；已存在的键就地更新，其余行保持不变
+.\zigdeps.exe env -a ZIG_GLOBAL_CACHE_DIR=.zig-global
+.\zigdeps.exe env -a https_proxy=http://127.0.0.1:63378
+
+# 列出进程环境、.env 与 `zig env` 合并后的变量
+.\zigdeps.exe env -l
+.\zigdeps.exe env -l --format json
+.\zigdeps.exe env -l --format yaml
+.\zigdeps.exe env -l --format toml
+```
+
+- `-a KEY=VALUE` 可重复。`.env` 不存在时创建；已存在的键就地更新，注释、顺序和
+  其他键值保持不变。
+- `-l` / `--list` 按“进程环境 → `zig env` → `.env`”合并（`.env` 优先级最高），
+  默认逐行输出 `key=value`。
+- `--format` 支持 `txt`（默认）、`json`、`yaml`（或 `yml`）和 `toml`。
 
 ### 从 C/C++ 源码生成 Zig 包
 

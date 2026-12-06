@@ -22,6 +22,7 @@
 //	ffdeps build   [-root .] [-state build.zig.zon.json] [name]
 //	ffdeps add-script  [-root .] name command
 //	ffdeps init-script [-root .]
+//	ffdeps env     [-a KEY=VALUE ...] [-l|--list] [--format txt|json|yaml|toml]
 package main
 
 import (
@@ -37,6 +38,11 @@ import (
 )
 
 func main() {
+	// 当前目录的 .env 会注入进程环境，所有子命令及子进程自动继承。
+	// The .env in the current directory is applied to the process environment,
+	// so every subcommand and child process inherits it.
+	loadDotEnv(os.Stderr)
+
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -60,6 +66,8 @@ func main() {
 		err = cmdAddScript(os.Args[2:])
 	case "init-script":
 		err = cmdInitScript(os.Args[2:])
+	case "env":
+		err = cmdEnv(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 		return
@@ -72,6 +80,21 @@ func main() {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// loadDotEnv 读取目录下的 .env 并注入当前进程环境。
+// loadDotEnv loads <dir>/.env and applies it to the process environment.
+func loadDotEnv(w *os.File) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	vars, err := deps.LoadDotEnv(cwd)
+	if err != nil {
+		fmt.Fprintf(w, "warn: load %s: %v\n", deps.DotEnvPath(cwd), err)
+		return
+	}
+	deps.ApplyEnv(vars)
 }
 
 // commonFlags 是三个子命令共享的参数。
@@ -270,6 +293,73 @@ func cmdInitScript(args []string) error {
 	return deps.InitScripts(deps.Options{Root: *root, StateName: *state})
 }
 
+// kvFlags 收集可重复的 -a KEY=VALUE 参数。
+// kvFlags collects repeated -a KEY=VALUE flags.
+type kvFlags []deps.EnvKV
+
+func (f *kvFlags) String() string {
+	parts := make([]string, 0, len(*f))
+	for _, kv := range *f {
+		parts = append(parts, kv.Key+"="+kv.Value)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (f *kvFlags) Set(v string) error {
+	key, value, ok := strings.Cut(v, "=")
+	key = strings.TrimSpace(key)
+	if !ok || key == "" || strings.ContainsAny(key, " \t") {
+		return fmt.Errorf("invalid -a %q, want KEY=VALUE", v)
+	}
+	*f = append(*f, deps.EnvKV{Key: key, Value: value})
+	return nil
+}
+
+// cmdEnv 管理并列出 .env 与系统环境变量。
+// cmdEnv updates .env and lists the merged environment.
+func cmdEnv(args []string) error {
+	fs := flag.NewFlagSet("env", flag.ContinueOnError)
+	var add kvFlags
+	fs.Var(&add, "a", "新增或更新 .env 变量 KEY=VALUE（可重复）/ add or update KEY=VALUE")
+	listShort := fs.Bool("l", false, "列出环境变量（含 .env 与 zig env）/ list variables")
+	listLong := fs.Bool("list", false, "同 -l / same as -l")
+	format := fs.String("format", "txt", "输出格式：txt|json|yaml|toml / output format")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("usage: zigdeps env [-a KEY=VALUE ...] [-l|--list] [--format txt|json|yaml|toml]")
+	}
+	list := *listShort || *listLong
+	if len(add) == 0 && !list {
+		return fmt.Errorf("usage: zigdeps env -a KEY=VALUE ... | zigdeps env -l [--format txt|json|yaml|toml]")
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if len(add) > 0 {
+		path, err := deps.UpsertDotEnv(cwd, add)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("updated %d variable(s) in %s\n", len(add), path)
+	}
+	if list {
+		vars, err := deps.EnvSnapshot(cwd, "zig")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "warn: %v\n", err)
+		}
+		out, err := deps.FormatEnv(vars, *format)
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+	}
+	return nil
+}
+
 func usage() {
 	fmt.Fprint(os.Stderr, `ffdeps - 本地化 Zig 项目的网络依赖 / localize Zig network dependencies
 
@@ -283,6 +373,8 @@ func usage() {
   ffdeps build   [flags] [name]       执行 scripts[name]（默认 default）
   ffdeps add-script [flags] name command  向 scripts 追加命令
   ffdeps init-script [flags]          写入默认跨平台构建命令
+  ffdeps env     [-a KEY=VALUE ...] [-l|--list] [--format txt|json|yaml|toml]
+                           更新 .env / 列出系统环境变量与 zig env
   ffdeps help              显示本帮助
 
 通用参数 / common flags:
@@ -312,6 +404,12 @@ scripts 支持三种形式 / scripts accept three forms:
   "key": ["cmd 1", "cmd 2"]             顺序执行
   "key": {"子命令": "cmd", "另一个": "cmd"}  并发执行
 命令中的 $env:NAME 与 ${NAME} 会在执行前替换为环境变量。
+
+.env:
+  当前目录的 .env 会自动注入进程环境（子进程继承）；build 还会读取
+  -root 目录的 .env。env -a 会创建或更新当前目录的 .env。
+  The .env in the current directory is injected automatically; build also
+  loads the -root directory's .env.
 
 示例 / examples:
   $env:https_proxy = "http://127.0.0.1:63378"

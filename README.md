@@ -105,6 +105,7 @@ zigdeps init-script [-root .] [-state build.zig.zon.json]
 zigdeps reset   [-root .]      # alias of restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
+zigdeps env     [-a KEY=VALUE ...] [-l|--list] [--format txt|json|yaml|toml]
 ```
 
 `build.zig.zon.json` stores the original dependency entries, the `-gen`
@@ -221,6 +222,31 @@ Sequential output:
 
 Concurrent object commands print `[key][subcommand]` headers and their captured
 output after all subcommands finish.
+
+### Environment variables (.env)
+
+zigdeps loads `.env` from the current directory on startup and injects it into
+the process environment, so dependency downloads (git/HTTP), script commands and
+any other child process inherit the variables. `build` also loads the `.env` of
+its `-root` directory.
+
+```powershell
+# Create .env, or update keys in place; every other line is preserved
+.\zigdeps.exe env -a ZIG_GLOBAL_CACHE_DIR=.zig-global
+.\zigdeps.exe env -a https_proxy=http://127.0.0.1:63378
+
+# List the process environment merged with .env and `zig env`
+.\zigdeps.exe env -l
+.\zigdeps.exe env -l --format json
+.\zigdeps.exe env -l --format yaml
+.\zigdeps.exe env -l --format toml
+```
+
+- `-a KEY=VALUE` is repeatable. A missing `.env` is created; an existing key is
+  updated in place, keeping comments, ordering and other values untouched.
+- `-l` / `--list` merges the process environment, `zig env` and `.env`, in that
+  order of precedence (`.env` wins), and prints `key=value` lines by default.
+- `--format` accepts `txt` (default), `json`, `yaml` (or `yml`) and `toml`.
 
 ### Generate a Zig package from C/C++ sources
 
