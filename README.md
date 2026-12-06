@@ -128,6 +128,9 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 - HTTP(S) archives are downloaded and extracted into `deps/<name>`.
 - Both are rewritten to `.path` dependencies.
 - Original URLs, hashes and struct text are stored in `build.zig.zon.json`.
+- If a localized `.path` target is missing (for example after deleting `deps/`),
+  `fetch` restores it automatically from the original URL recorded in
+  `build.zig.zon.json` before generating packages.
 
 Useful flags:
 

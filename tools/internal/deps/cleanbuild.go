@@ -131,6 +131,10 @@ func cleanBuildTarget(path, root string, dryRun bool, lg *log.Logger) error {
 	if err != nil {
 		return err
 	}
+	// 目录不存在或者不是目录，直接返回 nil
+	if stat, err := os.Stat(abs); err != nil || !stat.IsDir() {
+		return nil
+	}
 	abs = filepath.Clean(abs)
 
 	// 拒绝删除文件系统根目录、项目根目录，或包含项目根目录的父目录。

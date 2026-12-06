@@ -125,6 +125,8 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 - HTTP(S) 归档会下载并解包到 `deps/<name>`。
 - 两类依赖都会改写为 `.path` 依赖。
 - 原始 URL、hash 和依赖结构体原文记录在 `build.zig.zon.json`。
+- 如果本地化的 `.path` 目标丢失（例如删除了 `deps/`），`fetch` 会依据
+  `build.zig.zon.json` 中记录的原始 URL 自动恢复，然后再生成 Zig 包。
 
 常用参数：
 

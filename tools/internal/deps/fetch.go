@@ -39,6 +39,13 @@ type engine struct {
 	genByName map[string]GenSpec
 	genFinal  map[string]GenSpec
 	genSeen   map[string]bool
+
+	// 记录每个依赖来源在上次运行中使用的目录，保证同一依赖在不同清单中
+	// 复用同一个本地目录，避免 Zig 报 contradictory hash。
+	//
+	// originDirs maps a dependency origin to the directory used previously, so
+	// the same package always resolves to one directory across manifests.
+	originDirs map[string]string
 }
 
 // Fetch 是工具的入口：从根 build.zig.zon 开始，递归地把所有网络依赖本地化。
@@ -106,17 +113,41 @@ func Fetch(ctx context.Context, opt Options) error {
 		return err
 	}
 
+	// 同一个来源（名称 + URL）在所有清单中必须落到同一个目录，否则 Zig 会
+	// 把同一包的两份副本视为 hash 冲突。
+	//
+	// The same origin (name + URL) must resolve to one directory across all
+	// manifests; otherwise Zig reports contradictory hashes.
+	originDirs := map[string]string{}
+	for _, rel := range st.ManifestNames() {
+		ms := st.Manifests[rel]
+		if ms == nil {
+			continue
+		}
+		for name, sd := range ms.Dependencies {
+			if sd == nil || sd.OriginalURL == "" || sd.PathFromRoot == "" {
+				continue
+			}
+			key := originKey(name, sd.OriginalURL)
+			if _, ok := originDirs[key]; ok {
+				continue
+			}
+			originDirs[key] = filepath.Join(opt.Root, filepath.FromSlash(sd.PathFromRoot))
+		}
+	}
+
 	e := &engine{
-		opt:       opt,
-		st:        st,
-		client:    client,
-		visited:   map[string]bool{},
-		queue:     []string{opt.ZonPath()},
-		canonical: map[string]string{},
-		destUsed:  map[string]bool{},
-		genByName: genByName,
-		genFinal:  map[string]GenSpec{},
-		genSeen:   genSeen,
+		opt:        opt,
+		st:         st,
+		client:     client,
+		visited:    map[string]bool{},
+		queue:      []string{opt.ZonPath()},
+		canonical:  map[string]string{},
+		destUsed:   map[string]bool{},
+		genByName:  genByName,
+		genFinal:   map[string]GenSpec{},
+		genSeen:    genSeen,
+		originDirs: originDirs,
 	}
 	if err := e.run(ctx); err != nil {
 		return err
@@ -136,7 +167,11 @@ func Fetch(ctx context.Context, opt Options) error {
 		missing = append(missing, g.Name)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("gen: no localized dependency found for %s", strings.Join(missing, ", "))
+		if opt.DryRun {
+			opt.Logger.Printf("[dry-run] gen: %s would be generated after the dependency is downloaded", strings.Join(missing, ", "))
+		} else {
+			return fmt.Errorf("gen: no localized dependency found for %s; run `zigdeps reset` (using the state file) and retry, or restore its .url manually", strings.Join(missing, ", "))
+		}
 	}
 	if len(final) > 0 {
 		st.Generate = final
@@ -206,6 +241,11 @@ func originShort(origin string) string {
 func (e *engine) canonicalDest(name, origin string, allowReuse bool) string {
 	key := originKey(name, origin)
 	if p, ok := e.canonical[key]; ok {
+		return p
+	}
+	if p, ok := e.originDirs[key]; ok {
+		e.canonical[key] = p
+		e.destUsed[p] = true
 		return p
 	}
 
@@ -306,28 +346,38 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 			return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 		}
 
-		// 已经是本地 path 依赖：若目标里还有清单，继续递归处理。
-		// Already a path dependency: recurse if the target has its own manifest.
+		// 已经是本地 path 依赖：若目标缺失则按状态里的原始地址恢复；
+		// 若目标里还有清单，继续递归处理。
+		//
+		// Already a path dependency: recover a missing target from the original
+		// URL recorded in the state, then recurse if it has its own manifest.
 		if info.Path != "" {
 			target := filepath.Join(manifestDir, filepath.FromSlash(info.Path))
 			inside := withinRoot(e.opt.Root, target)
-			if inside {
-				patchLegacyZigApis(target, e.opt.Logger)
-				if err := e.maybeGenerate(f.Name, target); err != nil {
-					return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
-				}
+			if !inside {
+				e.opt.Logger.Printf("skip manifest outside project root: %s", target)
+				e.skipped++
+				continue
 			}
 
-			// -force 时，如果状态里有原始地址，则重新获取。
-			// With -force, re-fetch when the state still knows the original URL.
-			if sd := ms.Dependencies[f.Name]; sd != nil && e.opt.Force && inside {
+			sd := ms.Dependencies[f.Name]
+			missing := !dirNonEmpty(target)
+			if sd != nil && (e.opt.Force || missing) {
+				if missing {
+					e.opt.Logger.Printf("restore missing dependency %s -> %s", f.Name, relSlash(e.opt.Root, target))
+				}
+				force := e.opt.Force || missing
 				switch sd.Kind {
 				case "git":
 					if repo, ref, err := parseGitURL(sd.OriginalURL); err == nil {
 						if e.opt.DryRun {
 							e.opt.Logger.Printf("[dry-run] would re-clone %s -> %s", repo, sd.PathFromRoot)
-						} else if err := cloneGit(ctx, repo, ref, target, e.opt); err != nil {
-							return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+						} else {
+							cloneOpt := e.opt
+							cloneOpt.Force = force
+							if err := cloneGit(ctx, repo, ref, target, cloneOpt); err != nil {
+								return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+							}
 						}
 					}
 				case "archive":
@@ -340,22 +390,23 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 							if err := downloadFile(ctx, e.client, sd.OriginalURL, archivePath, true, e.opt.Logger, relSlash(e.opt.Root, archivePath)); err != nil {
 								return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 							}
-							if err := extractArchive(archivePath, target, true, e.opt.Logger, sd.PathFromRoot); err != nil {
+							if err := extractArchive(archivePath, target, force, e.opt.Logger, sd.PathFromRoot); err != nil {
 								return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 							}
 						}
 					}
 				}
-				// re-fetch 可能覆盖了 build.zig，重新应用兼容修正。
-				if inside && !e.opt.DryRun {
-					patchLegacyZigApis(target, e.opt.Logger)
-				}
 			}
 
-			if inside && dirHasManifest(target) {
+			if !e.opt.DryRun && dirNonEmpty(target) {
+				patchLegacyZigApis(target, e.opt.Logger)
+			}
+			if err := e.maybeGenerate(f.Name, target); err != nil {
+				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+			}
+
+			if dirHasManifest(target) {
 				e.queue = append(e.queue, filepath.Join(target, "build.zig.zon"))
-			} else if !inside {
-				e.opt.Logger.Printf("skip manifest outside project root: %s", target)
 			}
 			e.skipped++
 			continue

@@ -9,3 +9,4 @@
 /tests/output-linux/
 /build.zig.zon.json
 *.exe
+*.log
