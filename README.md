@@ -36,8 +36,8 @@ Choose one:
 
 ## Differences from Upstream
 
-* Only a single static library is produced. There is no option to create a
-  dynamic library.
+* Both a dynamic library (`ffmpeg` / `ffmpeg.dll`, `libffmpeg.so`,
+  `libffmpeg.dylib`) and a static library (`ffmpeg_static`) are produced.
 * The ffmpeg command line tool is not provided. Perhaps this could be added if
   desired.
 * Documentation, tests, and tools are not provided.
@@ -50,8 +50,91 @@ Choose one:
 * [x] libmp3lame
 * [x] libvorbis
 * [x] libogg
+* [x] openh264 (H.264 encoder/decoder)
+* [x] zlib
 
 More can be added as desired.
+
+## zigdeps (tools/cli)
+
+`tools/cli` builds a small helper called `zigdeps.exe`. It downloads network
+dependencies declared in `build.zig.zon`, rewrites them to local `deps/` paths,
+records the original values in `build.zig.zon.json`, and can generate Zig
+packages for plain C/C++ source trees.
+
+`tools/` is a separate Go module, so build the helper from that directory:
+
+```powershell
+cd tools
+go build -o ..\zigdeps.exe ./cli
+```
+
+> Running `go build tools/cli -o zigdeps.exe` from the repository root does not
+> work: the root has no `go.mod` and `tools/` is its own module.
+
+### Commands
+
+```text
+zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
+                [-gen name[@version]=dir ...]
+zigdeps clean   [-root .]
+zigdeps reset   [-root .]      # alias of restore
+zigdeps restore [-root .]
+zigdeps list    [-root .]
+```
+
+### Localize dependencies
+
+```powershell
+# Use the system HTTP proxy if the default route is blocked
+$Env:https_proxy = "http://127.0.0.1:63378"
+$Env:http_proxy  = $Env:https_proxy
+
+.\zigdeps.exe fetch -root .
+zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
+```
+
+- `git+https://...` dependencies are cloned into `deps/<name>`.
+- HTTP(S) archives are downloaded and extracted into `deps/<name>`.
+- Both are rewritten to `.path` dependencies.
+- Original URLs, hashes and struct text are stored in `build.zig.zon.json`.
+
+### Clean and restore
+
+```powershell
+.\zigdeps.exe clean   -root .   # remove deps/, keep the state file
+.\zigdeps.exe reset   -root .   # restore build.zig.zon to its original URLs
+.\zigdeps.exe restore -root .   # same as reset
+.\zigdeps.exe list    -root .   # show the current mapping
+```
+
+`clean` only removes generated dependency content. Project-owned sources such
+as `vendor/openh264-src` are kept, so the tree stays buildable after a `reset`
+and a new `fetch`.
+
+### Generate a Zig package from C/C++ sources
+
+```powershell
+.\zigdeps.exe fetch -root . -gen "openh264@2.7.0=vendor/openh264-src"
+```
+
+`-gen name[@version]=dir` scans the source tree and writes `build.zig` and
+`build.zig.zon`:
+
+- sources are grouped by their first directory component;
+- `#include` directives are resolved recursively to build per-group include
+  paths (needed when two modules ship same-named headers);
+- `test/`, `example/`, `build/`, `console/` and architecture-specific
+  directories are skipped;
+- public headers under `api/` or `include/` are installed for dependents;
+- a valid Zig package fingerprint is generated.
+
+The parameters are recorded in `build.zig.zon.json` under `generate`, so later
+runs rebuild the package without repeating `-gen`:
+
+```powershell
+.\zigdeps.exe fetch -root .   # reuses the recorded generation parameters
+```
 
 ## Update Process
 
