@@ -79,6 +79,9 @@ zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-r
                 [-gen name[@version]=dir ...]
 zigdeps clean   [-root .]
 zigdeps clean-build [-root .] [-global-cache dir] [-zig zig] [-dry-run]
+zigdeps build   [-root .] [-state build.zig.zon.json] [name]
+zigdeps add-script  [-root .] name command
+zigdeps init-script [-root .]
 zigdeps reset   [-root .]      # alias of restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
@@ -126,6 +129,59 @@ derived Zig packages.
 - `<root>\zig-out`
 
 It refuses to delete the project root or any directory containing it.
+
+### Build scripts
+
+`build.zig.zon.json` can contain a `scripts` object. Keys are arbitrary names;
+each value is one of:
+
+```json
+{
+  "scripts": {
+    "single": "zig build -Doptimize=ReleaseFast",
+    "ordered": [
+      "zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast",
+      "echo done"
+    ],
+    "parallel": {
+      "windows": "zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast",
+      "linux": "zig build -Dtarget=x86_64-linux-gnu -Doptimize=ReleaseFast"
+    }
+  }
+}
+```
+
+- **string**: one command.
+- **array**: commands executed in order; stops at the first failure.
+- **object**: named commands executed concurrently.
+
+Commands run through the platform shell in the project root. `$env:NAME` and
+`${NAME}` are replaced from the environment before execution; missing values
+produce a warning and expand to an empty string. Use single quotes in
+PowerShell so the variable is expanded by zigdeps instead of by PowerShell.
+
+```powershell
+.\zigdeps.exe init-script -root .              # add scripts.default
+.\zigdeps.exe add-script -root . package 'zig build -Doptimize=ReleaseFast'
+.\zigdeps.exe build -root .                    # run scripts.default
+.\zigdeps.exe build -root . package            # run scripts.package
+```
+
+`init-script` writes four cross-platform build commands into `scripts.default`.
+`add-script` appends to an existing string or list; object scripts must be
+edited manually.
+
+Sequential output:
+
+```text
+[default] (1/4) zig build -Dtarget=x86_64-windows-gnu ...
+[default][zig build -Dtarget=x86_64-windows-gnu ...]
+...
+[default] completed 4 command(s)
+```
+
+Concurrent object commands print `[key][subcommand]` headers and their captured
+output after all subcommands finish.
 
 ### Generate a Zig package from C/C++ sources
 

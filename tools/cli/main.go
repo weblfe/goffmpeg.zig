@@ -19,6 +19,9 @@
 //	ffdeps reset   [-root .]      （等价于 restore）
 //	ffdeps restore [-root .]
 //	ffdeps list    [-root .]
+//	ffdeps build   [-root .] [-state build.zig.zon.json] [name]
+//	ffdeps add-script  [-root .] name command
+//	ffdeps init-script [-root .]
 package main
 
 import (
@@ -51,6 +54,12 @@ func main() {
 		err = cmdRestore(os.Args[2:])
 	case "list", "ls":
 		err = cmdList(os.Args[2:])
+	case "build":
+		err = cmdBuildScript(os.Args[2:])
+	case "add-script":
+		err = cmdAddScript(os.Args[2:])
+	case "init-script":
+		err = cmdInitScript(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 		return
@@ -212,6 +221,55 @@ func cmdList(args []string) error {
 	return deps.List(cf.options(false, false, false))
 }
 
+// cmdBuildScript 执行 build.zig.zon.json 中的 scripts[name]。
+// cmdBuildScript runs scripts[name] from build.zig.zon.json.
+func cmdBuildScript(args []string) error {
+	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+	root := fs.String("root", ".", "项目根目录 / project root")
+	state := fs.String("state", "build.zig.zon.json", "状态文件名 / state file name")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 1 {
+		return fmt.Errorf("usage: zigdeps build [-root .] [-state build.zig.zon.json] [name]")
+	}
+	name := "default"
+	if fs.NArg() == 1 {
+		name = fs.Arg(0)
+	}
+	return deps.RunScript(deps.Options{Root: *root, StateName: *state}, name)
+}
+
+// cmdAddScript 向 scripts 追加一条命令。
+// cmdAddScript appends one command to a scripts entry.
+func cmdAddScript(args []string) error {
+	fs := flag.NewFlagSet("add-script", flag.ContinueOnError)
+	root := fs.String("root", ".", "项目根目录 / project root")
+	state := fs.String("state", "build.zig.zon.json", "状态文件名 / state file name")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return fmt.Errorf("usage: zigdeps add-script [-root .] name command")
+	}
+	return deps.AddScript(deps.Options{Root: *root, StateName: *state}, fs.Arg(0), fs.Arg(1))
+}
+
+// cmdInitScript 写入默认的跨平台构建命令。
+// cmdInitScript writes the default cross-platform build commands.
+func cmdInitScript(args []string) error {
+	fs := flag.NewFlagSet("init-script", flag.ContinueOnError)
+	root := fs.String("root", ".", "项目根目录 / project root")
+	state := fs.String("state", "build.zig.zon.json", "状态文件名 / state file name")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("usage: zigdeps init-script [-root .]")
+	}
+	return deps.InitScripts(deps.Options{Root: *root, StateName: *state})
+}
+
 func usage() {
 	fmt.Fprint(os.Stderr, `ffdeps - 本地化 Zig 项目的网络依赖 / localize Zig network dependencies
 
@@ -222,6 +280,9 @@ func usage() {
   ffdeps reset   [flags]   根据 build.zig.zon.json 恢复原始清单（同 restore）
   ffdeps restore [flags]   根据 build.zig.zon.json 恢复原始清单
   ffdeps list    [flags]   查看当前依赖状态
+  ffdeps build   [flags] [name]       执行 scripts[name]（默认 default）
+  ffdeps add-script [flags] name command  向 scripts 追加命令
+  ffdeps init-script [flags]          写入默认跨平台构建命令
   ffdeps help              显示本帮助
 
 通用参数 / common flags:
@@ -242,10 +303,23 @@ clean-build 专用参数 / clean-build-only flags:
   -zig string           zig 可执行文件，默认 "zig"
   -dry-run              只打印计划，不删除文件
 
+build / add-script / init-script 参数:
+  -root string   项目根目录，默认 "."
+  -state string  状态文件名，默认 "build.zig.zon.json"
+
+scripts 支持三种形式 / scripts accept three forms:
+  "key": "command"                      单条命令
+  "key": ["cmd 1", "cmd 2"]             顺序执行
+  "key": {"子命令": "cmd", "另一个": "cmd"}  并发执行
+命令中的 $env:NAME 与 ${NAME} 会在执行前替换为环境变量。
+
 示例 / examples:
   $env:https_proxy = "http://127.0.0.1:63378"
   ffdeps fetch -root . -proxy $env:https_proxy
   ffdeps fetch -root . -dry-run
   ffdeps restore -root .
+  ffdeps init-script -root .
+  ffdeps add-script -root . test 'echo ${HOME}'
+  ffdeps build -root . default
 `)
 }

@@ -492,6 +492,10 @@ go build -o ffdeps.exe ./cli
 .\ffdeps.exe clean   -root ..                 # 删除 deps/，保留状态文件
 .\ffdeps.exe clean-build -root ..             # 清理 Zig 全局缓存、.zig-cache、zig-out
 .\ffdeps.exe clean-build -root .. -dry-run    # 预览将被清理的目录
+.\ffdeps.exe init-script -root ..             # 写入 default 跨平台构建命令
+.\ffdeps.exe add-script -root .. test 'echo ${HOME}'
+.\ffdeps.exe build -root ..                   # 执行 scripts.default
+.\ffdeps.exe build -root .. test              # 执行 scripts.test
 .\ffdeps.exe reset   -root ..                 # 按原始值恢复清单（同 restore）
 .\ffdeps.exe restore -root ..                 # 按原始值恢复清单
 .\ffdeps.exe fetch   -root .. -gen "openh264@2.7.0"

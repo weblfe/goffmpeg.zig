@@ -76,6 +76,9 @@ zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-r
                 [-gen name[@version]=dir ...]
 zigdeps clean   [-root .]
 zigdeps clean-build [-root .] [-global-cache dir] [-zig zig] [-dry-run]
+zigdeps build   [-root .] [-state build.zig.zon.json] [name]
+zigdeps add-script  [-root .] name command
+zigdeps init-script [-root .]
 zigdeps reset   [-root .]      # 等价于 restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
@@ -122,6 +125,55 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 - `<root>\zig-out`
 
 它会拒绝删除项目根目录或任何包含项目根目录的上级目录。
+
+### 构建脚本
+
+`build.zig.zon.json` 可以包含 `scripts` 对象。key 是任意非空名称，值支持三种形式：
+
+```json
+{
+  "scripts": {
+    "single": "zig build -Doptimize=ReleaseFast",
+    "ordered": [
+      "zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast",
+      "echo done"
+    ],
+    "parallel": {
+      "windows": "zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast",
+      "linux": "zig build -Dtarget=x86_64-linux-gnu -Doptimize=ReleaseFast"
+    }
+  }
+}
+```
+
+- **字符串**：单条命令。
+- **数组**：按顺序执行，遇到失败立即停止。
+- **对象**：命名子命令并发执行。
+
+命令在项目根目录通过平台 shell 执行。执行前会把 `$env:NAME` 和 `${NAME}`
+替换为环境变量；变量缺失时打印警告并替换为空字符串。在 PowerShell 中建议使用
+单引号，避免变量被 PowerShell 提前展开。
+
+```powershell
+.\zigdeps.exe init-script -root .              # 写入 scripts.default
+.\zigdeps.exe add-script -root . package 'zig build -Doptimize=ReleaseFast'
+.\zigdeps.exe build -root .                    # 执行 scripts.default
+.\zigdeps.exe build -root . package            # 执行 scripts.package
+```
+
+`init-script` 会在 `scripts.default` 中写入四条跨平台构建命令。
+`add-script` 会追加到已有的字符串或数组；对象形式需要手动编辑。
+
+顺序执行的输出：
+
+```text
+[default] (1/4) zig build -Dtarget=x86_64-windows-gnu ...
+[default][zig build -Dtarget=x86_64-windows-gnu ...]
+...
+[default] completed 4 command(s)
+```
+
+并发对象会先打印 `[key][子命令]`，全部结束后统一输出各自捕获的结果。
 
 ### 从 C/C++ 源码生成 Zig 包
 

@@ -25,6 +25,10 @@ type State struct {
 	// ProjectRoot is the project root relative to the working directory.
 	ProjectRoot string `json:"project_root"`
 
+	// Scripts 保存可由 `zigdeps build` 执行的命令脚本。
+	// Scripts holds command scripts executed by `zigdeps build`.
+	Scripts map[string]Script `json:"scripts,omitempty"`
+
 	// Generate 记录需要自动生成 build.zig/build.zig.zon 的 C/C++ 依赖参数。
 	// Generate records dependencies whose Zig package is generated from sources.
 	Generate []GenSpec `json:"generate,omitempty"`
