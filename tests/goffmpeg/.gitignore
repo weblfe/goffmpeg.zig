@@ -5,3 +5,5 @@
 /layout/*.exe
 /layout/*.pdb
 *.pdb
+*.exe
+

@@ -260,7 +260,7 @@ go build -o ffmpegtest.exe ./cmd/ffmpegtest
 | --- | --- |
 | `internal/ffmpeg/image.go` | 按输入魔数选择编码器：JPEG→`mjpeg`，PNG→`png`；PNG 输出 `RGB24`，源图带 alpha 时用 `RGBA`；通过 `av_opt_set_int(encCtx, "compression_level", 0..9)` 设置 zlib 级别 |
 | `internal/ffmpeg/abi.go` | 补充 `AVPixFmtRGB24`、`AVPixFmtRGBA`、`PAL8`、`ARGB/ABGR/BGRA` 常量 |
-| `cmd/ffmpegtest/main.go` | `-mode image` 同时跑 JPEG 与 PNG；输出扩展名跟随输入；新增 `-png-level`（默认 9）；无 PNG 素材时用 Go 标准库生成输入 |
+| `cmd/main.go` | `-mode image` 同时跑 JPEG 与 PNG；输出扩展名跟随输入；新增 `-png-level`（默认 9）；无 PNG 素材时用 Go 标准库生成输入 |
 
 PNG 编码参数：
 

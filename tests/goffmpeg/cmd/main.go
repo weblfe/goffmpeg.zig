@@ -26,7 +26,7 @@ import (
 // defaultMediaDir 是本机授权的测试素材目录，可用 -media-dir 或环境变量覆盖。
 // defaultMediaDir is the authorized local test media directory. Override it
 // with -media-dir or GOFFMPEG_MEDIA_DIR.
-const defaultMediaDir = `.`
+var defaultMediaDir = GetenvOr(`GOFFMPEG_MEDIA_DIR`, `.`)
 
 func main() {
 	// 先加载 .env，使 FFMPEG_LIB、GOFFMPEG_MEDIA_DIR 等变量在解析参数前生效。

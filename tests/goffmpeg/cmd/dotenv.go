@@ -87,3 +87,14 @@ func applyDotEnv(vars map[string]string) {
 		_ = os.Setenv(key, value)
 	}
 }
+
+func GetenvOr(key string, orDefault ...string) string {
+	v, ok := os.LookupEnv(key)
+	if ok {
+		return v
+	}
+	if len(orDefault) > 0 {
+		return orDefault[0]
+	}
+	return ""
+}
