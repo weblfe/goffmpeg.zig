@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ScriptKind 表示 script 条目的 JSON 形态。
@@ -160,6 +161,7 @@ func RunScript(opt Options, name string) error {
 // runSequential 按顺序执行命令行，出错时保留终端输出并停止。
 // runSequential runs commands in order and stops at the first failure.
 func runSequential(root, key string, commands []string) error {
+	start := time.Now()
 	for i, raw := range commands {
 		line, missing := expandEnv(raw)
 		for _, m := range missing {
@@ -173,11 +175,12 @@ func runSequential(root, key string, commands []string) error {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "[%s] command %d/%d failed: %v\n", key, i+1, len(commands), err)
-			return fmt.Errorf("[%s] command %d/%d failed: %w", key, i+1, len(commands), err)
+			elapsed := formatElapsed(time.Since(start))
+			fmt.Fprintf(os.Stderr, "[%s] command %d/%d failed after %s: %v\n", key, i+1, len(commands), elapsed, err)
+			return fmt.Errorf("[%s] command %d/%d failed after %s: %w", key, i+1, len(commands), elapsed, err)
 		}
 	}
-	fmt.Printf("[%s] completed %d command(s)\n", key, len(commands))
+	fmt.Printf("[%s] completed %d command(s) in %s\n", key, len(commands), formatElapsed(time.Since(start)))
 	return nil
 }
 
@@ -185,6 +188,7 @@ func runSequential(root, key string, commands []string) error {
 // runConcurrent runs named commands concurrently and prints results after all
 // of them finish.
 func runConcurrent(root, key string, values map[string]string) error {
+	start := time.Now()
 	keys := make([]string, 0, len(values))
 	for k := range values {
 		keys = append(keys, k)
@@ -234,10 +238,21 @@ func runConcurrent(root, key string, values map[string]string) error {
 		}
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("[%s] concurrent commands failed: %s", key, strings.Join(failures, ", "))
+		elapsed := formatElapsed(time.Since(start))
+		fmt.Fprintf(os.Stderr, "[%s] concurrent commands failed after %s: %s\n", key, elapsed, strings.Join(failures, ", "))
+		return fmt.Errorf("[%s] concurrent commands failed after %s: %s", key, elapsed, strings.Join(failures, ", "))
 	}
-	fmt.Printf("[%s] completed %d concurrent command(s)\n", key, len(keys))
+	fmt.Printf("[%s] completed %d concurrent command(s) in %s\n", key, len(keys), formatElapsed(time.Since(start)))
 	return nil
+}
+
+// formatElapsed 把耗时格式化为毫秒精度的简短字符串。
+// formatElapsed renders a duration with millisecond precision.
+func formatElapsed(d time.Duration) string {
+	if rounded := d.Round(time.Millisecond); rounded > 0 {
+		return rounded.String()
+	}
+	return "0s"
 }
 
 // selfVar 是命令行中的自身可执行文件占位符。

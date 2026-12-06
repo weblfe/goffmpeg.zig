@@ -217,8 +217,11 @@ Sequential output:
 [default] (1/4) zig build -Dtarget=x86_64-windows-gnu ...
 [default][zig build -Dtarget=x86_64-windows-gnu ...]
 ...
-[default] completed 4 command(s)
+[default] completed 4 command(s) in 12.3s
 ```
+
+The final line reports the total execution time; failures also include the
+elapsed time.
 
 Concurrent object commands print `[key][subcommand]` headers and their captured
 output after all subcommands finish.

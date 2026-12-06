@@ -208,8 +208,10 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 [default] (1/4) zig build -Dtarget=x86_64-windows-gnu ...
 [default][zig build -Dtarget=x86_64-windows-gnu ...]
 ...
-[default] completed 4 command(s)
+[default] completed 4 command(s) in 12.3s
 ```
+
+最后一行会打印总执行耗时；失败时也会带上耗时。
 
 并发对象会先打印 `[key][子命令]`，全部结束后统一输出各自捕获的结果。
 
