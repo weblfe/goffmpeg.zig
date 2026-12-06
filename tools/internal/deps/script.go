@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -155,7 +156,7 @@ func runSequential(root, key string, commands []string) error {
 	for i, raw := range commands {
 		line, missing := expandEnv(raw)
 		for _, m := range missing {
-			fmt.Fprintf(os.Stderr, "[%s] warn: environment variable %s is not set\n", key, m)
+			fmt.Fprintf(os.Stderr, "[%s] warn: variable %s is not set\n", key, m)
 		}
 		fmt.Printf("[%s] (%d/%d) %s\n", key, i+1, len(commands), line)
 		fmt.Printf("[%s][%s]\n", key, line)
@@ -194,7 +195,7 @@ func runConcurrent(root, key string, values map[string]string) error {
 	for i, name := range keys {
 		line, missing := expandEnv(values[name])
 		for _, m := range missing {
-			fmt.Fprintf(os.Stderr, "[%s][%s] warn: environment variable %s is not set\n", key, name, m)
+			fmt.Fprintf(os.Stderr, "[%s][%s] warn: variable %s is not set\n", key, name, m)
 		}
 		fmt.Printf("[%s][%s] (concurrent) %s\n", key, name, line)
 		results[i] = result{name: name, line: line}
@@ -232,10 +233,51 @@ func runConcurrent(root, key string, values map[string]string) error {
 	return nil
 }
 
-// expandEnv 替换 $env:NAME 与 ${NAME}。
-// expandEnv replaces $env:NAME and ${NAME} with environment values.
+// selfVar 是命令行中的自身可执行文件占位符。
+// selfVar is the placeholder for the running zigdeps executable.
+const selfVar = "$zigdeps$"
+
+var (
+	selfOnce sync.Once
+	selfPath string
+	selfErr  error
+)
+
+// selfExecutable 返回当前 zigdeps 可执行文件的绝对路径。
+// selfExecutable returns the absolute path of the running zigdeps binary.
+func selfExecutable() (string, error) {
+	selfOnce.Do(func() {
+		selfPath, selfErr = os.Executable()
+		if selfErr != nil {
+			return
+		}
+		if abs, err := filepath.Abs(selfPath); err == nil {
+			selfPath = abs
+		}
+	})
+	return selfPath, selfErr
+}
+
+// quotePath 在路径包含空白时为 shell 加双引号。
+// quotePath wraps a path in double quotes when it contains whitespace.
+func quotePath(p string) string {
+	if strings.ContainsAny(p, " \t") {
+		return `"` + p + `"`
+	}
+	return p
+}
+
+// expandEnv 替换 $zigdeps$、$env:NAME 与 ${NAME}。
+// expandEnv replaces $zigdeps$, $env:NAME and ${NAME}.
 func expandEnv(s string) (string, []string) {
 	var missing []string
+	if strings.Contains(s, selfVar) {
+		if exe, err := selfExecutable(); err == nil {
+			s = strings.ReplaceAll(s, selfVar, quotePath(exe))
+		} else {
+			missing = append(missing, selfVar)
+		}
+	}
 	out := envPattern.ReplaceAllStringFunc(s, func(m string) string {
 		sub := envPattern.FindStringSubmatch(m)
 		name := sub[1]

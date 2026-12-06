@@ -186,7 +186,9 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 - **对象**：命名子命令并发执行。
 
 命令在项目根目录通过平台 shell 执行。执行前会把 `$env:NAME` 和 `${NAME}`
-替换为环境变量；变量缺失时打印警告并替换为空字符串。在 PowerShell 中建议使用
+替换为环境变量；变量缺失时打印警告并替换为空字符串。`$zigdeps$` 会替换为
+当前 `zigdeps` 可执行文件的绝对路径（路径含空格时自动加引号），因此脚本可以
+再次调用 zigdeps。`$zigdeps$` 两侧不要再加引号。在 PowerShell 中建议使用
 单引号，避免变量被 PowerShell 提前展开。
 
 ```powershell

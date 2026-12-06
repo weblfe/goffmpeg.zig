@@ -193,8 +193,11 @@ each value is one of:
 
 Commands run through the platform shell in the project root. `$env:NAME` and
 `${NAME}` are replaced from the environment before execution; missing values
-produce a warning and expand to an empty string. Use single quotes in
-PowerShell so the variable is expanded by zigdeps instead of by PowerShell.
+produce a warning and expand to an empty string. `$zigdeps$` is replaced by the
+absolute path of the running `zigdeps` binary (quoted automatically when it
+contains spaces), so a script can invoke zigdeps itself. Write `$zigdeps$`
+without surrounding quotes. Use single quotes in PowerShell so the variable is
+expanded by zigdeps instead of by PowerShell.
 
 ```powershell
 .\zigdeps.exe init-script -root .              # add scripts.default

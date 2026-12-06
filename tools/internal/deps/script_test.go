@@ -168,6 +168,26 @@ func TestRunScriptMissing(t *testing.T) {
 	}
 }
 
+func TestExpandSelfExecutable(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, err := filepath.Abs(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, missing := expandEnv("run " + selfVar + " fetch")
+	if len(missing) != 0 {
+		t.Fatalf("missing = %v", missing)
+	}
+	want := "run " + quotePath(abs) + " fetch"
+	if got != want {
+		t.Errorf("expandEnv = %q, want %q", got, want)
+	}
+}
+
 func readTrim(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
