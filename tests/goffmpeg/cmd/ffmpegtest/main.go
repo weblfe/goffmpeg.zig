@@ -1,8 +1,11 @@
-// Command ffmpegtest 通过 purego 调用本仓库构建的 ffmpeg.dll，
+// Command ffmpegtest 通过 purego 调用本仓库构建的动态库
+// （Windows ffmpeg.dll / Linux libffmpeg.so / macOS libffmpeg.dylib），
 // 对 MP4 视频和图片做压缩测试。
 //
-// Command ffmpegtest calls the ffmpeg.dll built by this repository through
-// purego and exercises MP4 video compression plus JPEG/PNG image compression.
+// Command ffmpegtest calls the dynamic library built by this repository
+// (ffmpeg.dll on Windows, libffmpeg.so on Linux, libffmpeg.dylib on macOS)
+// through purego and exercises MP4 video compression plus JPEG/PNG image
+// compression.
 package main
 
 import (
@@ -10,8 +13,10 @@ import (
 	"fmt"
 	stdjpeg "image/jpeg"
 	stdpng "image/png"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -25,7 +30,7 @@ const defaultMediaDir = `E:\xwechat_files\wxid_l5g4zn4alra612_df59\msg\video\202
 
 func main() {
 	var (
-		dllPath  = flag.String("dll", "", "ffmpeg.dll 路径 / path to ffmpeg.dll")
+		dllPath  = flag.String("dll", "", "动态库路径 / path to the shared library")
 		mode     = flag.String("mode", "all", "运行模式：video | image | all")
 		videoIn  = flag.String("video", "", "指定 MP4 输入文件 / explicit MP4 input")
 		imageIn  = flag.String("image", "", "指定图片输入文件 / explicit image input")
@@ -47,12 +52,12 @@ func main() {
 
 	api, err := ffmpeg.Open(dll)
 	if err != nil {
-		fatalf("open ffmpeg.dll: %v", err)
+		fatalf("open %s: %v", filepath.Base(dll), err)
 	}
 	defer api.Close()
 	api.LogSetLevel(int32(*logLevel))
 
-	fmt.Printf("ffmpeg.dll : %s\n", dll)
+	fmt.Printf("library    : %s\n", dll)
 	fmt.Printf("version    : %s\n", api.Version())
 
 	out := *outDir
@@ -183,7 +188,7 @@ func runOneImage(api *ffmpeg.API, outDir, input string, quality, pngLevel int) b
 	return true
 }
 
-// jpegToPNG 用 Go 标准库生成独立于 ffmpeg.dll 的 PNG 测试输入。
+// jpegToPNG 用 Go 标准库生成独立于动态库的 PNG 测试输入。
 // jpegToPNG produces an independent PNG test input with the Go stdlib.
 func jpegToPNG(src, dst string) error {
 	f, err := os.Open(src)
@@ -318,17 +323,43 @@ func findRepoRoot() string {
 }
 
 func resolveDLL(explicit, root string) (string, error) {
+	libName := libraryName()
 	var cands []string
 	if explicit != "" {
 		cands = append(cands, explicit)
 	}
-	if env := os.Getenv("FFMPEG_DLL"); env != "" {
-		cands = append(cands, env)
+	for _, key := range []string{"FFMPEG_LIB", "FFMPEG_DLL"} {
+		if env := os.Getenv(key); env != "" {
+			cands = append(cands, env)
+		}
 	}
+
+	searchRoots := []string{}
 	if root != "" {
-		cands = append(cands, filepath.Join(root, "zig-out", "bin", "ffmpeg.dll"))
+		searchRoots = append(searchRoots, root)
 	}
-	cands = append(cands, filepath.Join("zig-out", "bin", "ffmpeg.dll"), "ffmpeg.dll")
+	searchRoots = append(searchRoots, ".")
+	if exe, err := os.Executable(); err == nil {
+		cands = append(cands, filepath.Join(filepath.Dir(exe), libName))
+	}
+
+	// 默认 zig-out 与文档中的分平台 --prefix 目录。
+	dirs := []string{
+		filepath.Join("zig-out", "bin"),
+		filepath.Join("zig-out", "lib"),
+		filepath.Join("zig-out", "windows-x86_64-gnu", "bin"),
+		filepath.Join("zig-out", "linux-x86_64", "lib"),
+		filepath.Join("zig-out", "macos-x86_64", "lib"),
+		filepath.Join("zig-out", "macos-aarch64", "lib"),
+		filepath.Join("zig-out", "debug", "bin"),
+		filepath.Join("zig-out", "debug", "lib"),
+	}
+	for _, base := range searchRoots {
+		for _, dir := range dirs {
+			cands = append(cands, filepath.Join(base, dir, libName))
+		}
+	}
+	cands = append(cands, libName)
 
 	for _, c := range cands {
 		if st, err := os.Stat(c); err == nil && !st.IsDir() {
@@ -339,7 +370,56 @@ func resolveDLL(explicit, root string) (string, error) {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("ffmpeg.dll not found; build it with `zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast` or pass -dll")
+
+	// 兜底：在 zig-out 下递归查找目标库。
+	for _, base := range searchRoots {
+		if found := findLibrary(filepath.Join(base, "zig-out"), libName); found != "" {
+			if abs, err := filepath.Abs(found); err == nil {
+				return abs, nil
+			}
+			return found, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found; build it with `%s` or pass -dll", libName, buildHint())
+}
+
+// libraryName 返回当前平台的动态库文件名。
+// libraryName returns the dynamic library file name for the current platform.
+func libraryName() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "ffmpeg.dll"
+	case "darwin":
+		return "libffmpeg.dylib"
+	default:
+		return "libffmpeg.so"
+	}
+}
+
+// buildHint 返回当前平台对应的构建命令。
+// buildHint returns the build command for the current platform.
+func buildHint() string {
+	if runtime.GOOS == "windows" {
+		return "zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast"
+	}
+	return "zig build -Doptimize=ReleaseFast"
+}
+
+// findLibrary 在 dir 下递归查找名为 name 的文件。
+// findLibrary searches dir recursively for a file named name.
+func findLibrary(dir, name string) string {
+	found := ""
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !d.IsDir() && d.Name() == name {
+			found = path
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 func fatalf(format string, args ...any) {

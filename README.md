@@ -55,29 +55,29 @@ Choose one:
 
 More can be added as desired.
 
-## zigdeps (tools/cli)
+## zigdeps (tools/zigdeps)
 
-`tools/cli` builds a small helper called `zigdeps.exe`. It downloads network
-dependencies declared in `build.zig.zon`, rewrites them to local `deps/` paths,
-records the original values in `build.zig.zon.json`, and can generate Zig
-packages for plain C/C++ source trees.
+`tools/zigdeps` is a small Go project that builds `zigdeps.exe`. It downloads
+network dependencies declared in `build.zig.zon`, rewrites them to local `deps/`
+paths, records the original values in `build.zig.zon.json`, generates Zig
+packages for plain C/C++ source trees, loads `.env` and runs build scripts.
 
-`tools/` is a separate Go module, so build the helper from that directory:
+`tools/zigdeps` is its own Go module, so build the helper from that directory:
 
 ```powershell
-cd tools
-go build -o ..\zigdeps.exe ./cli
+cd tools\zigdeps
+go build -o ..\..\zigdeps.exe .
 ```
 
-> Running `go build tools/cli -o zigdeps.exe` from the repository root does not
-> work: the root has no `go.mod` and `tools/` is its own module.
+> Running `go build ./tools/zigdeps` from the repository root does not work: the
+> root has no `go.mod`.
 
 ### Quick start
 
 ```powershell
-cd tools
-go build -o ..\zigdeps.exe ./cli
-cd ..
+cd tools\zigdeps
+go build -o ..\..\zigdeps.exe .
+cd ..\..
 
 # Optional: route dependency downloads through an HTTP proxy
 $Env:https_proxy = "http://127.0.0.1:63378"
@@ -354,8 +354,8 @@ LD_LIBRARY_PATH=zig-out/linux-x86_64/lib \
 
 `tests/goffmpeg` is a standalone Go test program that calls the built library
 through the C ABI using [purego](https://github.com/ebitengine/purego). It does
-not use cgo, so it can load a prebuilt `ffmpeg.dll` / `libffmpeg.so`
-directly.
+not use cgo, so it can load a prebuilt `ffmpeg.dll`, `libffmpeg.so` or
+`libffmpeg.dylib` directly.
 
 ### Build and run
 
@@ -372,6 +372,11 @@ go build -o ffmpegtest.exe .\cmd\ffmpegtest
 # Images only
 .\ffmpegtest.exe -mode image -image <input.jpg> -quality 8 -png-level 9
 ```
+
+When `-dll` is omitted, the program auto-detects the platform library
+(`ffmpeg.dll` on Windows, `libffmpeg.so` on Linux, `libffmpeg.dylib` on macOS)
+under `zig-out/`, including the per-platform `--prefix` directories. The
+`FFMPEG_LIB` (or legacy `FFMPEG_DLL`) environment variable also works.
 
 Linux/macOS:
 

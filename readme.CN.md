@@ -50,31 +50,31 @@ const ffmpeg_dep = b.dependency("ffmpeg", .{.target = target, .optimize = optimi
 
 可以按需继续添加。
 
-## zigdeps（tools/cli）
+## zigdeps（tools/zigdeps）
 
-`tools/cli` 会编译出一个名为 `zigdeps.exe` 的小工具，用于：
+`tools/zigdeps` 是一个独立的 Go 小项目，会编译出 `zigdeps.exe`，用于：
 
 - 下载 `build.zig.zon` 中声明的网络依赖；
 - 把依赖改写为本地 `deps/` 路径；
 - 将原始值记录到 `build.zig.zon.json`；
-- 为普通 C/C++ 源码目录自动生成 Zig 包。
+- 为普通 C/C++ 源码目录自动生成 Zig 包；
+- 加载 `.env` 并执行构建脚本。
 
-`tools/` 是独立的 Go 模块，因此需要在 `tools` 目录内编译：
+`tools/zigdeps` 是独立的 Go 模块，因此需要在该目录内编译：
 
 ```powershell
-cd tools
-go build -o ..\zigdeps.exe ./cli
+cd tools\zigdeps
+go build -o ..\..\zigdeps.exe .
 ```
 
-> 在仓库根目录执行 `go build tools/cli -o zigdeps.exe` 不可用：根目录没有
-> `go.mod`，而 `tools/` 是独立模块。
+> 在仓库根目录执行 `go build ./tools/zigdeps` 不可用：根目录没有 `go.mod`。
 
 ### 快速开始
 
 ```powershell
-cd tools
-go build -o ..\zigdeps.exe ./cli
-cd ..
+cd tools\zigdeps
+go build -o ..\..\zigdeps.exe .
+cd ..\..
 
 # 可选：通过 HTTP 代理下载依赖
 $Env:https_proxy = "http://127.0.0.1:63378"
@@ -368,6 +368,10 @@ LD_LIBRARY_PATH=/path/to/zig-out/linux-x86_64/lib \
 
 常用参数：`-media-dir`（素材目录）、`-out`（输出目录）、`-max-width`、
 `-bitrate`、`-quality`（JPEG 1..31）、`-png-level`（0..9）、`-log-level`。
+
+省略 `-dll` 时，程序会自动在 `zig-out/`（含各平台 `--prefix` 子目录）下查找
+当前平台的动态库：Windows 为 `ffmpeg.dll`，Linux 为 `libffmpeg.so`，macOS 为
+`libffmpeg.dylib`。也可通过 `FFMPEG_LIB`（兼容旧名 `FFMPEG_DLL`）环境变量指定。
 
 ### 调用示例
 

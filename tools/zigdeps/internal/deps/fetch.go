@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/allyourcodebase/ffmpeg/tools/internal/zon"
+	"zigdeps/internal/zon"
 )
 
 // engine 保存一次递归本地化过程的状态。

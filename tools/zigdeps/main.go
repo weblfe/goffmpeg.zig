@@ -34,7 +34,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/allyourcodebase/ffmpeg/tools/internal/deps"
+	"zigdeps/internal/deps"
 )
 
 func main() {

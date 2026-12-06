@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/allyourcodebase/ffmpeg/tools/internal/zon"
+	"zigdeps/internal/zon"
 )
 
 // List 打印当前项目依赖的本地化情况。

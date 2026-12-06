@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/allyourcodebase/ffmpeg/tools/internal/zon"
+	"zigdeps/internal/zon"
 )
 
 // Restore 根据 build.zig.zon.json 把清单恢复成原始状态。
