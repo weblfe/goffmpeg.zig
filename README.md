@@ -72,20 +72,43 @@ go build -o ..\zigdeps.exe ./cli
 > Running `go build tools/cli -o zigdeps.exe` from the repository root does not
 > work: the root has no `go.mod` and `tools/` is its own module.
 
+### Quick start
+
+```powershell
+cd tools
+go build -o ..\zigdeps.exe ./cli
+cd ..
+
+# Optional: route dependency downloads through an HTTP proxy
+$Env:https_proxy = "http://127.0.0.1:63378"
+$Env:http_proxy  = $Env:https_proxy
+
+# Download the dependencies and generate the openh264 Zig package
+.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
+
+# Write and run the cross-platform build scripts
+.\zigdeps.exe init-script -root .
+.\zigdeps.exe build -root .
+```
+
 ### Commands
 
 ```text
-zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
-                [-gen name[@version]=dir ...]
+zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-timeout 10m]
+                [-force] [-keep-git] [-dry-run]
+                [-gen name[@version][=dir] ...]
 zigdeps clean   [-root .]
 zigdeps clean-build [-root .] [-global-cache dir] [-zig zig] [-dry-run]
 zigdeps build   [-root .] [-state build.zig.zon.json] [name]
-zigdeps add-script  [-root .] name command
-zigdeps init-script [-root .]
+zigdeps add-script  [-root .] [-state build.zig.zon.json] name command
+zigdeps init-script [-root .] [-state build.zig.zon.json]
 zigdeps reset   [-root .]      # alias of restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
 ```
+
+`build.zig.zon.json` stores the original dependency entries, the `-gen`
+parameters, and the `scripts` used by `build`.
 
 ### Localize dependencies
 
@@ -98,10 +121,20 @@ $Env:http_proxy  = $Env:https_proxy
 zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 ```
 
+> On a fresh checkout of this repository, run the `-gen "openh264@2.7.0"`
+> step from Quick start before the first build.
+
 - `git+https://...` dependencies are cloned into `deps/<name>`.
 - HTTP(S) archives are downloaded and extracted into `deps/<name>`.
 - Both are rewritten to `.path` dependencies.
 - Original URLs, hashes and struct text are stored in `build.zig.zon.json`.
+
+Useful flags:
+
+- `-dry-run` prints the plan without downloading or rewriting anything.
+- `-force` re-downloads dependencies that already exist.
+- `-keep-git` keeps `.git` directories inside cloned dependencies.
+- `-timeout` changes the per-operation timeout (default `10m`).
 
 ### Clean and restore
 
@@ -109,7 +142,7 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 .\zigdeps.exe clean   -root .   # remove deps/, keep the state file
 .\zigdeps.exe reset   -root .   # restore build.zig.zon to its original URLs
 .\zigdeps.exe restore -root .   # same as reset
-.\zigdeps.exe list    -root .   # show the current mapping
+.\zigdeps.exe list    -root .   # show the current mapping and -gen entries
 ```
 
 `clean` only removes generated dependency content. `build.zig.zon` stays in its

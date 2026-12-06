@@ -69,20 +69,43 @@ go build -o ..\zigdeps.exe ./cli
 > 在仓库根目录执行 `go build tools/cli -o zigdeps.exe` 不可用：根目录没有
 > `go.mod`，而 `tools/` 是独立模块。
 
+### 快速开始
+
+```powershell
+cd tools
+go build -o ..\zigdeps.exe ./cli
+cd ..
+
+# 可选：通过 HTTP 代理下载依赖
+$Env:https_proxy = "http://127.0.0.1:63378"
+$Env:http_proxy  = $Env:https_proxy
+
+# 下载依赖并生成 openh264 的 Zig 包
+.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
+
+# 写入并执行跨平台构建脚本
+.\zigdeps.exe init-script -root .
+.\zigdeps.exe build -root .
+```
+
 ### 命令
 
 ```text
-zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
-                [-gen name[@version]=dir ...]
+zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-timeout 10m]
+                [-force] [-keep-git] [-dry-run]
+                [-gen name[@version][=dir] ...]
 zigdeps clean   [-root .]
 zigdeps clean-build [-root .] [-global-cache dir] [-zig zig] [-dry-run]
 zigdeps build   [-root .] [-state build.zig.zon.json] [name]
-zigdeps add-script  [-root .] name command
-zigdeps init-script [-root .]
+zigdeps add-script  [-root .] [-state build.zig.zon.json] name command
+zigdeps init-script [-root .] [-state build.zig.zon.json]
 zigdeps reset   [-root .]      # 等价于 restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
 ```
+
+`build.zig.zon.json` 保存原始依赖条目、`-gen` 参数，以及 `build` 使用的
+`scripts`。
 
 ### 依赖本地化
 
@@ -95,10 +118,20 @@ $Env:http_proxy  = $Env:https_proxy
 zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 ```
 
+> 首次检出本仓库时，请先执行快速开始中的
+> `-gen "openh264@2.7.0"` 步骤再构建。
+
 - `git+https://...` 依赖会克隆到 `deps/<name>`。
 - HTTP(S) 归档会下载并解包到 `deps/<name>`。
 - 两类依赖都会改写为 `.path` 依赖。
 - 原始 URL、hash 和依赖结构体原文记录在 `build.zig.zon.json`。
+
+常用参数：
+
+- `-dry-run` 只打印计划，不下载、不改写文件。
+- `-force` 重新下载已存在的依赖。
+- `-keep-git` 保留克隆依赖中的 `.git` 目录。
+- `-timeout` 修改单次操作超时时间（默认 `10m`）。
 
 ### 清理与还原
 
@@ -106,7 +139,7 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 .\zigdeps.exe clean   -root .   # 删除 deps/，保留状态文件
 .\zigdeps.exe reset   -root .   # 把 build.zig.zon 还原为原始 URL
 .\zigdeps.exe restore -root .   # 与 reset 相同
-.\zigdeps.exe list    -root .   # 查看当前映射
+.\zigdeps.exe list    -root .   # 查看当前映射与 -gen 记录
 ```
 
 `clean` 只删除生成的依赖内容；`build.zig.zon` 保持远程形式，之后的 `fetch`
