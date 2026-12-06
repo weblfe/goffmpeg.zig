@@ -75,6 +75,7 @@ go build -o ..\zigdeps.exe ./cli
 zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
                 [-gen name[@version]=dir ...]
 zigdeps clean   [-root .]
+zigdeps clean-build [-root .] [-global-cache dir] [-zig zig] [-dry-run]
 zigdeps reset   [-root .]      # 等价于 restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
@@ -107,6 +108,20 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 
 `clean` 只删除生成的依赖内容；`build.zig.zon` 保持远程形式，之后的 `fetch`
 会重新下载依赖并重建派生的 Zig 包。
+
+`clean-build` 会清理所有可由全新构建重新生成的内容：
+
+```powershell
+.\zigdeps.exe clean-build -root . -dry-run   # 预览
+.\zigdeps.exe clean-build -root .
+```
+
+- Zig 全局缓存：优先 `-global-cache`，其次 `ZIG_GLOBAL_CACHE_DIR`，最后从
+  `zig env` 的 `global_cache_dir` 读取。
+- `<root>\.zig-cache`
+- `<root>\zig-out`
+
+它会拒绝删除项目根目录或任何包含项目根目录的上级目录。
 
 ### 从 C/C++ 源码生成 Zig 包
 

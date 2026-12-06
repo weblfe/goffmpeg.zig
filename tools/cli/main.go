@@ -14,6 +14,8 @@
 //	               [-gen name[@version]=dir ...]
 //	               -gen 扫描 C/C++ 源码并生成 build.zig + build.zig.zon
 //	ffdeps clean   [-root .] [-deps deps]
+//	ffdeps clean-build [-root .] [-global-cache dir] [-zig zig] [-dry-run]
+//	               清理 Zig 全局缓存、.zig-cache 与 zig-out
 //	ffdeps reset   [-root .]      （等价于 restore）
 //	ffdeps restore [-root .]
 //	ffdeps list    [-root .]
@@ -43,6 +45,8 @@ func main() {
 		err = cmdFetch(os.Args[2:])
 	case "clean":
 		err = cmdClean(os.Args[2:])
+	case "clean-build", "cleanbuild":
+		err = cmdCleanBuild(os.Args[2:])
 	case "reset", "restore":
 		err = cmdRestore(os.Args[2:])
 	case "list", "ls":
@@ -169,6 +173,25 @@ func cmdClean(args []string) error {
 	return deps.Clean(cf.options(false, false, false))
 }
 
+// cmdCleanBuild 清理 Zig 全局缓存、项目 .zig-cache 与 zig-out。
+// cmdCleanBuild removes the Zig global cache, .zig-cache and zig-out.
+func cmdCleanBuild(args []string) error {
+	fs := flag.NewFlagSet("clean-build", flag.ContinueOnError)
+	root := fs.String("root", ".", "项目根目录 / project root")
+	globalCache := fs.String("global-cache", "", "Zig 全局缓存目录；默认读取 ZIG_GLOBAL_CACHE_DIR 或 `zig env` / explicit global cache directory")
+	zigExe := fs.String("zig", "zig", "zig 可执行文件 / zig executable")
+	dryRun := fs.Bool("dry-run", false, "只打印计划，不删除文件 / plan only")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return deps.CleanBuild(deps.CleanBuildOptions{
+		Root:        *root,
+		GlobalCache: *globalCache,
+		ZigExe:      *zigExe,
+		DryRun:      *dryRun,
+	})
+}
+
 func cmdRestore(args []string) error {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	cf := &commonFlags{}
@@ -195,6 +218,7 @@ func usage() {
 用法 / usage:
   ffdeps fetch   [flags]   下载并改写 build.zig.zon（默认）
   ffdeps clean   [flags]   删除本地 deps 目录（保留状态文件）
+  ffdeps clean-build [flags] 清理 Zig 全局缓存、.zig-cache 与 zig-out
   ffdeps reset   [flags]   根据 build.zig.zon.json 恢复原始清单（同 restore）
   ffdeps restore [flags]   根据 build.zig.zon.json 恢复原始清单
   ffdeps list    [flags]   查看当前依赖状态
@@ -212,6 +236,11 @@ fetch 专用参数 / fetch-only flags:
   -force       删除并重新下载已存在的依赖
   -keep-git    保留克隆目录的 .git
   -dry-run     只打印计划，不写文件
+
+clean-build 专用参数 / clean-build-only flags:
+  -global-cache string  显式指定 Zig 全局缓存目录
+  -zig string           zig 可执行文件，默认 "zig"
+  -dry-run              只打印计划，不删除文件
 
 示例 / examples:
   $env:https_proxy = "http://127.0.0.1:63378"

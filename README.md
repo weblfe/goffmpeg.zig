@@ -78,6 +78,7 @@ go build -o ..\zigdeps.exe ./cli
 zigdeps fetch   [-root .] [-deps deps] [-proxy URL] [-force] [-keep-git] [-dry-run]
                 [-gen name[@version]=dir ...]
 zigdeps clean   [-root .]
+zigdeps clean-build [-root .] [-global-cache dir] [-zig zig] [-dry-run]
 zigdeps reset   [-root .]      # alias of restore
 zigdeps restore [-root .]
 zigdeps list    [-root .]
@@ -111,6 +112,20 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 `clean` only removes generated dependency content. `build.zig.zon` stays in its
 remote form, so a later `fetch` re-downloads the dependencies and regenerates
 derived Zig packages.
+
+`clean-build` removes everything a fresh build regenerates:
+
+```powershell
+.\zigdeps.exe clean-build -root . -dry-run   # preview
+.\zigdeps.exe clean-build -root .
+```
+
+- Zig global cache: `-global-cache`, then `ZIG_GLOBAL_CACHE_DIR`, then
+  `zig env`'s `global_cache_dir`.
+- `<root>\.zig-cache`
+- `<root>\zig-out`
+
+It refuses to delete the project root or any directory containing it.
 
 ### Generate a Zig package from C/C++ sources
 
