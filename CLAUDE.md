@@ -21,9 +21,12 @@ libmp3lame, libvorbis, libogg. zlib is always linked; TLS is optional.
 
 ```powershell
 zig version
-# Optional proxy for dependency fetching
-$Env:http_proxy  = "http://127.0.0.1:63378"
-$Env:https_proxy = "http://127.0.0.1:63378"
+
+# If external network access requires a proxy, first check whether `http_proxy`/`https_proxy` are set within the **same PowerShell session**; if they are not set, remind the user to configure them.
+
+```powershell
+$Env:http_proxy  = "http://127.0.0.1:xxx"
+$Env:https_proxy = "http://127.0.0.1:xxx"
 ```
 
 ## Build commands

@@ -24,11 +24,11 @@ libmp3lame、libvorbis、libogg；另外固定链接 zlib，TLS 可选。
 zig version
 ```
 
-如果外网需要代理，请在**同一个 PowerShell 会话**里设置：
+如果外网需要代理，请在**同一个 PowerShell 会话**里先判断http_proxy/https_proxy 是否设置,没有设置提醒用户配置：
 
 ```powershell
-$Env:http_proxy  = "http://127.0.0.1:63378"
-$Env:https_proxy = "http://127.0.0.1:63378"
+$Env:http_proxy  = "http://127.0.0.1:xxx"
+$Env:https_proxy = "http://127.0.0.1:xxx"
 ```
 
 `zig`、`git`、`curl.exe` 都会读取小写的 `http_proxy` / `https_proxy`。
