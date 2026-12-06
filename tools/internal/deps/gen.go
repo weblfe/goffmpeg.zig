@@ -26,8 +26,10 @@ type GenSpec struct {
 	// Version is written to build.zig.zon.
 	Version string `json:"version,omitempty"`
 
-	// Dir 是源码目录，相对项目根或绝对路径。
-	// Dir is the source directory, relative to the project root or absolute.
+	// Dir 是源码目录，相对项目根或绝对路径；为空时表示在名为 Name 的
+	// 依赖本地化目录中生成。
+	// Dir is the source directory; empty means the localized directory of the
+	// dependency named Name.
 	Dir string `json:"dir"`
 }
 
@@ -67,6 +69,7 @@ var genSkipDirs = map[string]bool{
 	"example": true, "examples": true, "sample": true, "samples": true,
 	"app": true, "apps": true, "bench": true, "benches": true,
 	"benchmark": true, "benchmarks": true, "fuzz": true, "docs": true, "doc": true,
+	"autotest": true, "testbin": true, "subprojects": true, "module": true,
 	// 构建脚本/平台 demo 与架构专用汇编目录不属于可移植源码。
 	// Build scripts, platform demos and arch-specific assembly are not portable.
 	"build": true, "res": true, "ut": true, "console": true, "tools": true, "tool": true,

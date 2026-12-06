@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/allyourcodebase/ffmpeg/tools/internal/zon"
@@ -32,6 +33,12 @@ type engine struct {
 	// collisions. Zig rejects same-name/version path deps at different paths.
 	canonical map[string]string
 	destUsed  map[string]bool
+
+	// 需要在依赖下载/解包后按名字生成 Zig 包的参数。
+	// Generation specs resolved after a dependency is localized, keyed by name.
+	genByName map[string]GenSpec
+	genFinal  map[string]GenSpec
+	genSeen   map[string]bool
 }
 
 // Fetch 是工具的入口：从根 build.zig.zon 开始，递归地把所有网络依赖本地化。
@@ -65,17 +72,33 @@ func Fetch(ctx context.Context, opt Options) error {
 	if len(gens) == 0 {
 		gens = st.Generate
 	}
+
+	// 分区处理：
+	//   - dir 已存在：项目内源码，立即生成；
+	//   - dir 为空或不存在：先按名字匹配依赖，下载/解包后再生成。
+	//
+	// Partition: existing directories are generated immediately; empty or
+	// missing directories are generated after the named dependency is localized.
+	genByName := map[string]GenSpec{}
+	upfront := map[string]bool{}
+	genSeen := map[string]bool{}
 	for i := range gens {
 		if gens[i].Version == "" {
 			gens[i].Version = "0.0.0"
 		}
 		gens[i].Dir = genDirForState(opt.Root, gens[i].Dir)
-		if _, err := GeneratePackage(gens[i], opt.Root, opt.Logger, opt.DryRun); err != nil {
-			return err
+		if gens[i].Dir != "" {
+			abs := filepath.Join(opt.Root, filepath.FromSlash(gens[i].Dir))
+			if st, statErr := os.Stat(abs); statErr == nil && st.IsDir() {
+				if _, err := GeneratePackage(gens[i], opt.Root, opt.Logger, opt.DryRun); err != nil {
+					return err
+				}
+				upfront[gens[i].Name] = true
+				genSeen[gens[i].Name] = true
+				continue
+			}
 		}
-	}
-	if len(gens) > 0 {
-		st.Generate = gens
+		genByName[gens[i].Name] = gens[i]
 	}
 
 	client, err := newHTTPClient(opt.Proxy, opt.Timeout)
@@ -91,9 +114,34 @@ func Fetch(ctx context.Context, opt Options) error {
 		queue:     []string{opt.ZonPath()},
 		canonical: map[string]string{},
 		destUsed:  map[string]bool{},
+		genByName: genByName,
+		genFinal:  map[string]GenSpec{},
+		genSeen:   genSeen,
 	}
 	if err := e.run(ctx); err != nil {
 		return err
+	}
+
+	final := make([]GenSpec, 0, len(gens))
+	var missing []string
+	for _, g := range gens {
+		if res, ok := e.genFinal[g.Name]; ok {
+			final = append(final, res)
+			continue
+		}
+		if upfront[g.Name] {
+			final = append(final, g)
+			continue
+		}
+		missing = append(missing, g.Name)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("gen: no localized dependency found for %s", strings.Join(missing, ", "))
+	}
+	if len(final) > 0 {
+		st.Generate = final
+	} else {
+		st.Generate = nil
 	}
 
 	if opt.DryRun {
@@ -171,7 +219,7 @@ func (e *engine) canonicalDest(name, origin string, allowReuse bool) string {
 	// Only the root manifest may reuse previous directories; nested deps with the
 	// same name are often different packages (wrapper vs upstream source).
 	reusable := false
-	if allowReuse {
+	if allowReuse && dirNonEmpty(candidate) {
 		if ms := e.st.Manifests[filepath.ToSlash(e.opt.ZonName)]; ms != nil {
 			if sd := ms.Dependencies[name]; sd != nil && sd.LocalPath == relCandidate {
 				reusable = true
@@ -196,6 +244,28 @@ func depRel(manifestDir, dest string) string {
 		return filepath.ToSlash(dest)
 	}
 	return filepath.ToSlash(rel)
+}
+
+// maybeGenerate 在依赖目录就绪后，按依赖名生成 build.zig/build.zig.zon。
+//
+// maybeGenerate generates a Zig package for a localized dependency when a
+// matching name-based -gen spec was requested.
+func (e *engine) maybeGenerate(depName, dir string) error {
+	spec, ok := e.genByName[depName]
+	if !ok || e.genSeen[depName] {
+		return nil
+	}
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return nil
+	}
+	spec.Dir = genDirForState(e.opt.Root, dir)
+	if _, err := GeneratePackage(spec, e.opt.Root, e.opt.Logger, e.opt.DryRun); err != nil {
+		return err
+	}
+	e.genSeen[depName] = true
+	e.genFinal[depName] = spec
+	return nil
 }
 
 // processManifest 解析并改写单个清单。
@@ -243,6 +313,9 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 			inside := withinRoot(e.opt.Root, target)
 			if inside {
 				patchLegacyZigApis(target, e.opt.Logger)
+				if err := e.maybeGenerate(f.Name, target); err != nil {
+					return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+				}
 			}
 
 			// -force 时，如果状态里有原始地址，则重新获取。
@@ -328,6 +401,9 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 			}
 			patchLegacyZigApis(dest, e.opt.Logger)
+			if err := e.maybeGenerate(f.Name, dest); err != nil {
+				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+			}
 
 			// url -> path，并把值改成相对清单的 deps 目录。
 			// url -> path, pointing at the deps directory relative to this manifest.
@@ -385,6 +461,9 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 			}
 			patchLegacyZigApis(dest, e.opt.Logger)
+			if err := e.maybeGenerate(f.Name, dest); err != nil {
+				return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+			}
 			if info.HashField == nil {
 				return fmt.Errorf("%s: dependency %q has no hash field", relManifest, f.Name)
 			}
@@ -430,6 +509,9 @@ func (e *engine) processManifest(ctx context.Context, abs string) error {
 						return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
 					}
 					patchLegacyZigApis(dest, e.opt.Logger)
+					if err := e.maybeGenerate(f.Name, dest); err != nil {
+						return fmt.Errorf("%s: dependency %q: %w", relManifest, f.Name, err)
+					}
 
 					// 已有状态时保留最早的原始条目，避免 restore 退化成再次
 					// 指向本地文件。
