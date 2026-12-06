@@ -10,3 +10,4 @@
 /build.zig.zon.json
 *.exe
 *.log
+.env
