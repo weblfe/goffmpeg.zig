@@ -101,6 +101,11 @@ func GeneratePackage(spec GenSpec, root string, logger *log.Logger, dryRun bool)
 	if spec.Dir == "" {
 		return nil, fmt.Errorf("gen: missing source directory for %s", spec.Name)
 	}
+	// x264 需要固定位深、config.h 与公开头文件安装，使用定制模板。
+	// x264 needs a fixed bit depth, generated config.h and installed headers.
+	if spec.Name == "x264" {
+		return generateX264(spec, root, logger, dryRun)
+	}
 	if spec.Version == "" {
 		spec.Version = "0.0.0"
 	}

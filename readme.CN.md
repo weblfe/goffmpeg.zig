@@ -45,7 +45,7 @@ const ffmpeg_dep = b.dependency("ffmpeg", .{.target = target, .optimize = optimi
 * [x] libmp3lame
 * [x] libvorbis
 * [x] libogg
-* [x] openh264（H.264 编解码器）
+* [x] x264（H.264 编码器；解码使用 FFmpeg 原生 H.264 解码器）
 * [x] zlib
 
 可以按需继续添加。
@@ -87,8 +87,8 @@ cd ..\..
 $Env:https_proxy = "http://127.0.0.1:63378"
 $Env:http_proxy  = $Env:https_proxy
 
-# 下载依赖并生成 openh264 的 Zig 包
-.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
+# 下载并本地化依赖，同时生成 x264 的 Zig 包
+.\zigdeps.exe fetch -root . -gen "x264@0.165.0"
 
 # 写入默认构建脚本并执行
 .\zigdeps.exe init-script -root .
@@ -134,7 +134,8 @@ zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 ```
 
 > 首次检出本仓库时，请先执行快速开始中的
-> `-gen "openh264@2.7.0"` 步骤再构建。
+> `zigdeps fetch -root . -gen "x264@0.165.0"` 步骤再构建。x264 上游没有 Zig
+> 包清单，zigdeps 会把它下载到 `deps/x264` 并生成 `build.zig` / `build.zig.zon`。
 
 - `git+https://...` 依赖会克隆到 `deps/<name>`。
 - HTTP(S) 归档会下载并解包到 `deps/<name>`。
@@ -265,10 +266,7 @@ zigdeps 启动时读取当前目录的 `.env` 并注入进程环境，依赖下�
 ### 从 C/C++ 源码生成 Zig 包
 
 ```powershell
-# 在依赖本地化目录（deps/openh264）中生成
-.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
-
-# 或从项目外的源码目录生成
+# 从项目外的源码目录生成
 .\zigdeps.exe fetch -root . -gen "mylib@1.0.0=third_party/mylib"
 ```
 
@@ -457,14 +455,14 @@ image, err := api.CompressImage(inputJPEG, outputJPEG, ffmpeg.ImageOptions{
   `AVFormatContext`、`AVStream`），通过 `unsafe.Pointer` 读写。
 - **视频链路**：`avformat_open_input` → `avformat_find_stream_info` →
   `avcodec_send_packet` / `avcodec_receive_frame` 解码 → `sws_scale` →
-  `libopenh264` 编码 → `av_interleaved_write_frame` 写入 MP4；音频只做
+  `libx264` 编码 → `av_interleaved_write_frame` 写入 MP4；音频只做
   remux，不重新编码。
 - **图片链路**：按文件魔数识别格式；JPEG 使用 `mjpeg` + `YUVJ420P`，PNG 使用
   `png` + `RGB24`/`RGBA` 和 `compression_level`；编码后的 packet 直接写成
   `.jpg` / `.png` 文件。
 - **时间戳**：在 Go 中用 `math/big` 重新实现 `av_rescale_q`，避免通过 purego
   按值传递结构体。
-- **限制**：视频输出固定为 `libopenh264` 的 H.264；音频仅 remux；图片输出为
+- **限制**：视频输出固定为 `libx264` 的 H.264；音频仅 remux；图片输出为
   JPEG 或 PNG；本仓库不包含官方 `ffmpeg` 命令行前端。
 
 ## 更新流程
@@ -532,8 +530,9 @@ image, err := api.CompressImage(inputJPEG, outputJPEG, ffmpeg.ImageOptions{
 
 ## 许可证
 
-本包复制了上游 ffmpeg 项目的代码，因此也原样复制了原始许可证文件。在此之上
-新增的 Zig 代码（即 `build.zig` 和 `av.zig`）采用 MIT 许可证：
+本包复制了上游 ffmpeg 项目的代码，因此也原样复制了原始许可证文件。由于链接了
+x264，合并后的二进制以 **GPL version 2 or later** 分发。在此之上新增的 Zig 代码
+（即 `build.zig` 和 `av.zig`）采用 MIT 许可证：
 
 Copyright (c) contributors
 

@@ -18,8 +18,8 @@ type VideoOptions struct {
 	// MaxWidth is the maximum output width; 0 means 1280.
 	MaxWidth int
 
-	// Encoder 编码器名称，默认 libopenh264。
-	// Encoder is the encoder name, default libopenh264.
+	// Encoder 编码器名称，默认 libx264。
+	// Encoder is the encoder name, default libx264.
 	Encoder string
 }
 
@@ -43,13 +43,13 @@ type Result struct {
 // CompressVideo 使用 FFmpeg C API 解码输入视频，缩放到目标尺寸后重新编码为 H.264 MP4。
 //
 // 当前实现会丢弃音轨，只输出视频轨；这足以验证 ffmpeg.dll 的解码、swscale
-// 与 libopenh264 编码链路。
+// 与 libx264 编码链路。
 //
 // CompressVideo decodes the first video stream, scales it and re-encodes it as
-// H.264 MP4 with libopenh264. Audio is intentionally dropped in this test.
+// H.264 MP4 with libx264. Audio is intentionally dropped in this test.
 func (a *API) CompressVideo(input, output string, opt VideoOptions) (*Result, error) {
 	if opt.Encoder == "" {
-		opt.Encoder = "libopenh264"
+		opt.Encoder = "libx264"
 	}
 	if opt.MaxWidth <= 0 {
 		opt.MaxWidth = 1280
@@ -147,13 +147,6 @@ func (a *API) CompressVideo(input, output string, opt VideoOptions) (*Result, er
 	// MP4 需要 SPS/PPS 放在 extradata 中。
 	// MP4 needs SPS/PPS in extradata.
 	setCodecFlags(encCtx, codecFlags(encCtx)|AVCodecFlagGlobalHeader)
-
-	// libopenh264 私有选项：允许跳帧后比特率控制才会真正生效。
-	// libopenh264 private options: frame skipping is required for rate control.
-	if priv := codecPrivData(encCtx); priv != nil {
-		_ = a.OptSetInt(priv, "allow_skip_frames", 1, 0)
-		_ = a.OptSetInt(priv, "rc_mode", 1, 0) // RC_BITRATE_MODE
-	}
 
 	if ret := a.Open2(encCtx, enc, 0); ret < 0 {
 		return nil, fmt.Errorf("avcodec_open2(encoder): %w", a.FFError(ret))

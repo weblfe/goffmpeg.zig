@@ -28,8 +28,14 @@
         .libogg = .{
             .path = "deps/libogg",
         },
-        .openh264 = .{
-            .path = "deps/openh264",
+        // x264 没有 Zig 包清单，由 zigdeps 下载到 deps/x264 后生成 build.zig/zon。
+        // 升级时把本条目临时改回：
+        //   .x264 = .{ .url = "git+https://code.videolan.org/videolan/x264.git#<commit>" },
+        // 删除 deps/x264 后运行：zigdeps fetch -root . -gen "x264@0.165.0"
+        // x264 has no Zig manifest; zigdeps localizes it into deps/x264 and
+        // generates build.zig/build.zig.zon there.
+        .x264 = .{
+            .path = "deps/x264",
         },
 
         // This is used to compile some assembly files into object files for x86.

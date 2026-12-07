@@ -50,7 +50,7 @@ Choose one:
 * [x] libmp3lame
 * [x] libvorbis
 * [x] libogg
-* [x] openh264 (H.264 encoder/decoder)
+* [x] x264 (H.264 encoder; the native FFmpeg H.264 decoder is used for decoding)
 * [x] zlib
 
 More can be added as desired.
@@ -92,8 +92,8 @@ cd ..\..
 $Env:https_proxy = "http://127.0.0.1:63378"
 $Env:http_proxy  = $Env:https_proxy
 
-# Download the dependencies and generate the openh264 Zig package
-.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
+# Download and localize the dependencies, generating the x264 Zig package
+.\zigdeps.exe fetch -root . -gen "x264@0.165.0"
 
 # Write the default build script and run it
 .\zigdeps.exe init-script -root .
@@ -138,8 +138,10 @@ $Env:http_proxy  = $Env:https_proxy
 zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
 ```
 
-> On a fresh checkout of this repository, run the `-gen "openh264@2.7.0"`
-> step from Quick start before the first build.
+> On a fresh checkout of this repository, run
+> `zigdeps fetch -root . -gen "x264@0.165.0"` from Quick start before the first
+> build. x264 has no Zig manifest upstream; zigdeps downloads it into
+> `deps/x264` and generates `build.zig` / `build.zig.zon` there.
 
 - `git+https://...` dependencies are cloned into `deps/<name>`.
 - HTTP(S) archives are downloaded and extracted into `deps/<name>`.
@@ -280,10 +282,7 @@ its `-root` directory.
 ### Generate a Zig package from C/C++ sources
 
 ```powershell
-# Generate inside the localized dependency directory (deps/openh264)
-.\zigdeps.exe fetch -root . -gen "openh264@2.7.0"
-
-# Or generate from an external source tree
+# Generate from an external source tree
 .\zigdeps.exe fetch -root . -gen "mylib@1.0.0=third_party/mylib"
 ```
 
@@ -484,7 +483,7 @@ image, err := api.CompressImage(inputJPEG, outputJPEG, ffmpeg.ImageOptions{
   are applied with `unsafe.Pointer`.
 - **Video path**: `avformat_open_input` → `avformat_find_stream_info` →
   `avcodec_send_packet`/`avcodec_receive_frame` decode → `sws_scale` →
-  `libopenh264` encode → `av_interleaved_write_frame` into MP4. Audio is
+  `libx264` encode → `av_interleaved_write_frame` into MP4. Audio is
   remuxed without re-encoding.
 - **Image path**: format is detected from the file magic; JPEG uses `mjpeg`
   with `YUVJ420P`, PNG uses `png` with `RGB24`/`RGBA` and
@@ -492,7 +491,7 @@ image, err := api.CompressImage(inputJPEG, outputJPEG, ffmpeg.ImageOptions{
   `.png` file.
 - **Timestamps**: `av_rescale_q` is reimplemented in Go (using `math/big`) to
   avoid passing structures by value through purego.
-- **Limitations**: output video is H.264 via `libopenh264`; audio is remuxed
+- **Limitations**: output video is H.264 via `libx264`; audio is remuxed
   only; image output is JPEG or PNG; there is no official `ffmpeg` command-line
   frontend in this repository.
 
@@ -571,8 +570,9 @@ basis, using the rules in this section as its contract.
 ## License
 
 This package copies code from upstream ffmpeg project and therefore also copies
-the original license files, unedited. All the Zig code added on top of this
-(i.e. build.zig and av.zig) is MIT licensed:
+the original license files, unedited. Because the library links x264, the
+combined binary is distributed under the **GNU GPL version 2 or later**. All the
+Zig code added on top of this (i.e. build.zig and av.zig) is MIT licensed:
 
 Copyright (c) contributors
 

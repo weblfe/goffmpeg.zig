@@ -1,5 +1,9 @@
 ﻿const std = @import("std");
 
+// 包版本直接来自 build.zig.zon，避免两处手写不同步。
+// Package version comes from build.zig.zon so the two cannot drift.
+const package_version = @import("build.zig.zon").version;
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -33,9 +37,13 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    const openh264_dep = b.dependency("openh264", .{
+    // 可选启用 x264 的 x86_64 汇编优化（默认关闭，构建更快、更易移植）。
+    // Optionally enable x264 x86_64 assembly (off by default).
+    const x264_asm = b.option(bool, "x264-asm", "Enable x264 x86_64 assembly optimizations") orelse false;
+    const x264_dep = b.dependency("x264", .{
         .target = target,
         .optimize = optimize,
+        .@"asm-enabled" = x264_asm,
     });
 
     const omit_frame_pointer = false;
@@ -47,9 +55,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        // openh264 is C++; its static archive needs the C++ runtime at the
-        // final link step of the DLL.
-        .link_libcpp = true,
         .omit_frame_pointer = omit_frame_pointer,
         .pic = pic,
     }) });
@@ -79,10 +84,10 @@ pub fn build(b: *std.Build) void {
     lib.root_module.linkLibrary(libmp3lame_dep.artifact("mp3lame"));
     lib.root_module.linkLibrary(libvorbis_dep.artifact("vorbis"));
     lib.root_module.linkLibrary(libogg_dep.artifact("ogg"));
-    lib.root_module.linkLibrary(openh264_dep.artifact("openh264"));
-    // 显式加入 openh264 公开头文件；path 依赖不会自动传递安装头文件。
-    // Add openh264 public headers explicitly; path deps do not forward them.
-    lib.root_module.addIncludePath(openh264_dep.path("codec/api"));
+    lib.root_module.linkLibrary(x264_dep.artifact("x264"));
+    // 显式加入 x264 公开头文件；path 依赖不会自动传递安装头文件。
+    // Add x264 public headers explicitly; path deps do not forward them.
+    lib.root_module.addIncludePath(x264_dep.path("include"));
     lib.root_module.addIncludePath(b.path("."));
     if (is_windows) {
         // Upstream configure's mingw EXTRALIBS.
@@ -622,7 +627,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_LIBDVDREAD = false,
         .CONFIG_LIBRUBBERBAND = false,
         .CONFIG_LIBVIDSTAB = false,
-        .CONFIG_LIBX264 = false,
+        .CONFIG_LIBX264 = true,
         .CONFIG_LIBX265 = false,
         .CONFIG_LIBXAVS = false,
         .CONFIG_LIBXAVS2 = false,
@@ -678,7 +683,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_LIBOAPV = false,
         .CONFIG_LIBOPENCV = false,
         .CONFIG_LIBOPENCOLORIO = false,
-        .CONFIG_LIBOPENH264 = true,
+        .CONFIG_LIBOPENH264 = false,
         .CONFIG_LIBOPENJPEG = false,
         .CONFIG_LIBOPENMPT = false,
         .CONFIG_LIBOPENVINO = false,
@@ -787,7 +792,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_STATIC = true,
         .CONFIG_SWSCALE_ALPHA = true,
         .CONFIG_UNSTABLE = true,
-        .CONFIG_GPL = false,
+        .CONFIG_GPL = true,
         .CONFIG_NONFREE = false,
         .CONFIG_VERSION3 = false,
         .CONFIG_AVDEVICE = true,
@@ -964,7 +969,8 @@ pub fn build(b: *std.Build) void {
         .include_guard = "FFMPEG_CONFIG_H",
     }, .{
         .FFMPEG_CONFIGURATION = "",
-        .FFMPEG_LICENSE = "LGPL version 2.1 or later",
+        .FFMPEG_LICENSE = "GPL version 2 or later",
+        .AVBUILD_VERSION = package_version,
         .CONFIG_THIS_YEAR = 2026,
         .FFMPEG_DATADIR = "/dev/null",
         .AVCONV_DATADIR = "/dev/null",
@@ -1621,7 +1627,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_AV1_MEDIACODEC_DECODER = false,
         .CONFIG_AV1_QSV_DECODER = false,
         .CONFIG_AV1_AMF_DECODER = false,
-        .CONFIG_LIBOPENH264_DECODER = true,
+        .CONFIG_LIBOPENH264_DECODER = false,
         .CONFIG_H264_AMF_DECODER = false,
         .CONFIG_H264_CUVID_DECODER = false,
         .CONFIG_H264_OH_DECODER = false,
@@ -1863,7 +1869,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_LIBWEBP_ANIM_ENCODER = false,
         .CONFIG_LIBWEBP_ENCODER = false,
         .CONFIG_LIBX262_ENCODER = false,
-        .CONFIG_LIBX264_ENCODER = false,
+        .CONFIG_LIBX264_ENCODER = true,
         .CONFIG_LIBX264RGB_ENCODER = false,
         .CONFIG_LIBX265_ENCODER = false,
         .CONFIG_LIBXEVE_ENCODER = false,
@@ -1881,7 +1887,7 @@ pub fn build(b: *std.Build) void {
         .CONFIG_AV1_MF_ENCODER = false,
         .CONFIG_AV1_VAAPI_ENCODER = false,
         .CONFIG_AV1_VULKAN_ENCODER = false,
-        .CONFIG_LIBOPENH264_ENCODER = true,
+        .CONFIG_LIBOPENH264_ENCODER = false,
         .CONFIG_H264_AMF_ENCODER = false,
         .CONFIG_H264_D3D12VA_ENCODER = false,
         .CONFIG_H264_MF_ENCODER = false,
@@ -3374,6 +3380,11 @@ pub fn build(b: *std.Build) void {
     lib.installConfigHeader(avconfig_h);
     for (headers) |h| lib.installHeader(b.path(h), h);
 
+    // -Dminimal 只安装动态库，便于只验证 DLL 的快速迭代。
+    // -Dminimal installs only the shared library for quick DLL iteration.
+    const minimal = b.option(bool, "minimal", "Only build and install the shared library") orelse false;
+    if (minimal) return;
+
     // 同一套源码再产出静态库，满足“动态库 + 静态库”双产物。
     // Build a static variant from the same module for the static artifact.
     const lib_static = b.addLibrary(.{
@@ -3794,6 +3805,7 @@ const headers = [_][]const u8{
     "libavutil/twofish.h",
     "libavutil/tx.h",
     "libavutil/uuid.h",
+    "libavutil/avbuild_version.h",
     "libavutil/version.h",
     "libavutil/video_enc_params.h",
     "libavutil/video_hint.h",
@@ -4678,9 +4690,7 @@ const all_sources = [_][]const u8{
     //"libavcodec/libmpeghdec.c",
     //"libavcodec/liboapvenc.c",
     //"libavcodec/libopencore-amr.c",
-    "libavcodec/libopenh264.c",
-    "libavcodec/libopenh264dec.c",
-    "libavcodec/libopenh264enc.c",
+
     //"libavcodec/libopenjpegenc.c",
     //"libavcodec/libopus.c",
     //"libavcodec/libopusdec.c",
@@ -4705,7 +4715,7 @@ const all_sources = [_][]const u8{
     //"libavcodec/libwebpenc.c",
     //"libavcodec/libwebpenc_animencoder.c",
     //"libavcodec/libwebpenc_common.c",
-    //"libavcodec/libx264.c",
+    "libavcodec/libx264.c",
     //"libavcodec/libx265.c",
     //"libavcodec/libxavs.c",
     //"libavcodec/libxavs2.c",
@@ -7115,6 +7125,7 @@ const all_sources = [_][]const u8{
     "libavutil/tx_int32.c",
     "libavutil/utils.c",
     "libavutil/uuid.c",
+    "libavutil/avbuild_version.c",
     "libavutil/version.c",
     "libavutil/video_enc_params.c",
     "libavutil/video_hint.c",
