@@ -8,25 +8,31 @@
 
     .dependencies = .{
         .libz = .{
-            .path = "deps/libz",
+            .url = "https://github.com/allyourcodebase/zlib/archive/4c7c61e452b5086bdf571d06b9efdc77d8124e2a.tar.gz",
+            .hash = "zlib-2.0.0+1.3.2-ZZQ7lTERAAAVMpRUpMKNUAri9uNfXQfv1jq9x1XvxQ-N",
         },
         .mbedtls = .{
-            .path = "deps/mbedtls",
+            .url = "git+https://github.com/allyourcodebase/mbedtls#3aa71a19acc173ae57b6a1114d62f2fdfd22960c",
+            .hash = "mbedtls-3.6.4-E4NUR2wWAAAUSvVbho9aaU31-e4D8glu9l1VfxKezBkV",
             .lazy = true,
         },
         .openssl = .{
-            .path = "deps/openssl",
+            .url = "git+https://github.com/allyourcodebase/openssl#0ac677650d43eadf669067d050992118b13338d2",
+            .hash = "openssl-3.3.2-TC9C3Ze3ZABaKR5hc8KRnRPhTClKrKQKqTnXTUYkvmSR",
             .lazy = true,
         },
 
         .libmp3lame = .{
-            .path = "deps/libmp3lame",
+            .url = "git+https://github.com/allyourcodebase/libmp3lame#b2322045e93dc0361006fdc736b9617522b00cd6",
+            .hash = "libmp3lame-3.100.1-7-67wlF2CxEwDWlVOMMLBNPbnDi5kE2OmH0azUHU2Y4DZY",
         },
         .libvorbis = .{
-            .path = "deps/libvorbis",
+            .url = "git+https://codeberg.org/allyourcodebase/libvorbis#410cdd66bd207aef0d248475dbed3cf7ca1eb9d4",
+            .hash = "libvorbis-0.0.0+1.3.7-1wt9j_QPAADVure94TG4ecBMLD8eIAzWd6ZxVOmBBPCu",
         },
         .libogg = .{
-            .path = "deps/libogg",
+            .url = "git+https://codeberg.org/allyourcodebase/libogg#4accc2e0c6710e07a5070ac3bf0a9a319f9da6a6",
+            .hash = "libogg-0.0.0+1.3.7-0KP-foYNAAAaj0YJOwRQs7kTN-ivzRMYTjtKzr6Apelj",
         },
         // x264 没有 Zig 包清单，由 zigdeps 下载到 deps/x264 后生成 build.zig/zon。
         // 升级时把本条目临时改回：
@@ -35,13 +41,14 @@
         // x264 has no Zig manifest; zigdeps localizes it into deps/x264 and
         // generates build.zig/build.zig.zon there.
         .x264 = .{
-            .path = "deps/x264",
+            .url = "git+https://code.videolan.org/videolan/x264.git#b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
         },
 
         // This is used to compile some assembly files into object files for x86.
         // Without this, ffmpeg considers the build "crippled".
         .nasm = .{
-            .path = "deps/nasm",
+            .url = "git+https://github.com/allyourcodebase/nasm.git#d7356eadb2d7771542fe74e8fc0668bd78732b59",
+            .hash = "nasm-3.0.1-B_NnpQpTAAA25UxvqONakXtmj-a78PGe3xfgyDFgetb0",
             .instances = .{
                 // We want an optimized nasm and so we want an optimized zlib too, even when we're building
                 // a debug ffmpeg.
