@@ -109,27 +109,46 @@ go build -o goffmpeg.exe .\cmd\
     （8-bit、GPL、interlaced）。
 - 生成逻辑位于 `tools/zigdeps/internal/deps/gen_x264.go`。
 
-### 1.1 版本自适应规则
+### 1.1 源码扫描与动态生成
 
-生成器不再写死源文件列表，而是从 x264 源码树推导：
+`gen_x264.go` 不再包含任何 x264 专用的 `build.zig` 常量；
+`build.zig` 由扫描模型拼装，源文件、宏、汇编与平台分支都来自源码分析。
 
 | 内容 | 规则 |
 | --- | --- |
 | 包版本 | 读取 `x264.h` 的 `X264_BUILD`，生成 `0.<build>.0`（当前 `0.165.0`） |
 | 核心源文件 | 解析 `Makefile` 的 `SRCS` / `SRCS_X`，仅取 `common/`、`encoder/` 顶层 `.c`；`analyse.c` 内联的 `rdo.c`/`slicetype.c` 不会重复编译 |
+| 宏分析 | 扫描 `common/`、`encoder/` 中实际引用的 `HAVE_*`/`ARCH_*`/`SYS_*`，按目标平台生成 `config.h`；未知宏默认 0 并标注 |
 | x86 C 源 | 存在 `common/x86/mc-c.c`、`predict-c.c` 时自动加入 |
-| 汇编源 | 扫描 `common/x86/*.asm`，排除 `x86inc.asm`、`x86util.asm`、`*-32.asm`、`*-10.asm`、`sad16-a.asm` |
+| 汇编分组 | 扫描 `common/x86/*.asm`：通用组、`*-32.asm`、`*-64.asm`；排除 include-only、10-bit |
+| 平台适配 | Windows 使用 `win32thread.c`；Linux/macOS 使用 POSIX 线程；非 Windows 链接 `m` |
+| 汇编格式 | 按目标自动选择 `win32/win64`、`elf32/elf64`、`macho32/macho64` 与 `-DPREFIX` |
 | 版本字符串 | 若 `deps/x264` 是完整 git 仓库，使用 ` r<count> <sha>`；否则回退 `0.<build>.x` |
 | fingerprint | 低 32 位固定 id，高 32 位为 `CRC32("x264")`，与版本无关 |
+| nasm 依赖 | 仅在源码树中存在汇编文件时写入 `build.zig.zon` |
 
 生成结果写入：
 
-- `deps/x264/x264_sources.zig`：`core`、`asm_sources`、`x86_c` 三个数组；
-- `deps/x264/build.zig`：只负责按目标编译这些数组；
-- `deps/x264/build.zig.zon`：版本与 fingerprint 由源码推导。
+- `deps/x264/x264_sources.zig`：`core`、`x86_c`、`asm_common`、`asm32`、`asm64`；
+- `deps/x264/build.zig`：按扫描结果拼装的构建脚本（含配置头、平台分支、nasm 块）；
+- `deps/x264/build.zig.zon`：版本、fingerprint 与可选 nasm 依赖。
 
 升级 x264 时只需修改 commit 并重新执行
 `zigdeps fetch -root . -gen "x264@0.165.0"`，无需手改生成文件。
+
+### 1.2 动态生成验证矩阵
+
+| 目标 | 汇编 | 结果 |
+| --- | --- | --- |
+| Windows x86_64 | 开启 | 通过 |
+| Windows x86（32 位） | 开启 | 通过 |
+| Linux x86_64 | 开启 | 通过 |
+| macOS x86_64 | 开启 | 通过 |
+| macOS aarch64 | 关闭（无汇编写支持） | 通过 |
+| Windows x86_64 | 关闭 | 通过（根项目 C-only 构建偶发 Zig 构建器段错误，重试即可） |
+
+根项目 Windows x86_64 asm DLL 重新生成后构建成功，`goffmpeg -mode video`
+回归通过，导出 `av_version_info`、`avbuild_version` 与 `x264_8_*` 符号。
 
 ### 2. `build.zig`
 

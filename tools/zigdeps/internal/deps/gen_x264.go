@@ -21,15 +21,15 @@ type x264Model struct {
 	VersionString  string
 	PointVersion   string
 
-	Core        []string
-	X86C        []string
-	AsmCommon   []string
-	Asm32       []string
-	Asm64       []string
-	HasAsm      bool
-	HasWin32    bool
-	HasThread   bool
-	Macros      []x264Macro
+	Core      []string
+	X86C      []string
+	AsmCommon []string
+	Asm32     []string
+	Asm64     []string
+	HasAsm    bool
+	HasWin32  bool
+	HasThread bool
+	Macros    []x264Macro
 }
 
 type x264Macro struct {
@@ -355,6 +355,7 @@ func buildX264Macros(scanned map[string]bool, m *x264Model) []x264Macro {
 		"ARCH_X86", "ARCH_X86_64", "ARCH_AARCH64", "ARCH_ARM", "ARCH_LOONGARCH", "ARCH_PPC",
 		"SYS_WINDOWS", "SYS_LINUX", "SYS_MACOSX", "SYS_BEOS", "SYS_OPENBSD", "SYS_SunOS",
 		"HAVE_THREAD", "HAVE_WIN32THREAD", "HAVE_POSIXTHREAD", "HAVE_BEOSTHREAD",
+		"HAVE_MMX", "HAVE_X86_INLINE_ASM",
 		"HAVE_BITDEPTH8", "HAVE_BITDEPTH10", "HIGH_BIT_DEPTH", "BIT_DEPTH",
 		"HAVE_GPL", "HAVE_INTERLACED", "HAVE_OPENCL", "STACK_ALIGNMENT", "WORDS_BIGENDIAN",
 	}

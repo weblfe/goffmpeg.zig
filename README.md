@@ -297,7 +297,15 @@ when the sources already exist outside the dependency directory.
 - `test/`, `example/`, `build/`, `console/` and architecture-specific
   directories are skipped;
 - public headers under `api/` or `include/` are installed for dependents;
-- a valid Zig package fingerprint is generated.
+- a valid Zig package fingerprint is generated;
+- generated build rules follow the approach used by
+  [zigc](https://github.com/nathanjmorton/zigc):
+  - `.c` sources use `-std=gnu11`, C++ sources (`.cc/.cpp/.cxx/.c++`) use
+    `-std=gnu++17` with a separate flag set;
+  - flags are selected per file extension, so mixed C/C++ trees build
+    correctly;
+  - `freestanding` targets disable libc and libc++;
+  - one object is emitted per translation unit for COFF compatibility.
 
 The parameters are recorded in `build.zig.zon.json` under `generate`, so later
 runs rebuild the package without repeating `-gen`:
@@ -396,7 +404,25 @@ go build -o goffmpeg.exe .\cmd\
 
 # Images only
 .\goffmpeg.exe -mode image -image <input.jpg> -quality 8 -png-level 9
+
+# Compress every image/video under the media directory (recursive)
+.\goffmpeg.exe --all -mode all
+.\goffmpeg.exe --all -mode video -media-dir <dir> -out <outdir>
+.\goffmpeg.exe --all -mode image -media-dir <dir> -out <outdir>
+
+# Print the loaded library version and exit
+.\goffmpeg.exe -version
 ```
+
+`--all` walks `-media-dir` recursively and compresses every supported file
+instead of picking the smallest one. `-mode` filters the kind (`video`, `image`
+or `all`). Outputs keep the relative directory layout under `-out`, and files
+already ending with `_compressed` as well as the output directory itself are
+skipped, so re-running is safe.
+
+`-version` prints the library path, the upstream FFmpeg version from
+`av_version_info()` (for example `n8.1.1`) and the package build version from
+`avbuild_version_info()`, which is kept in sync with `build.zig.zon`.
 
 The `-dll` flag has the highest priority. When it is omitted, the program checks
 `FFMPEG_LIB`, then the legacy `FFMPEG_DLL`, and finally auto-detects the platform

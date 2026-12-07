@@ -278,7 +278,13 @@ zigdeps 启动时读取当前目录的 `.env` 并注入进程环境，依赖下�
 - 递归解析 `#include`，为每组生成独立的 include 路径（用于同名头文件冲突）；
 - 跳过 `test/`、`example/`、`build/`、`console/` 以及各架构专用目录；
 - 把 `api/` 或 `include/` 下的公开头文件安装给依赖方；
-- 自动生成合法的 Zig 包 fingerprint。
+- 自动生成合法的 Zig 包 fingerprint；
+- 生成规则参考 [zigc](https://github.com/nathanjmorton/zigc)：
+  - `.c` 使用 `-std=gnu11`，C++（`.cc/.cpp/.cxx/.c++`）使用
+    `-std=gnu++17`，两套编译参数独立；
+  - 按文件扩展名选择参数，混合 C/C++ 项目也能正确构建；
+  - `freestanding` 目标自动关闭 libc 与 libc++；
+  - 每个翻译单元单独生成 object，兼容 COFF 链接器。
 
 生成参数会写入 `build.zig.zon.json` 的 `generate` 字段，之后无需重复传
 `-gen`：
@@ -373,7 +379,24 @@ go build -o goffmpeg.exe .\cmd\
 
 # 仅图片
 .\goffmpeg.exe -mode image -image <input.jpg> -quality 8 -png-level 9
+
+# 压缩素材目录下所有图片/视频（递归）
+.\goffmpeg.exe --all -mode all
+.\goffmpeg.exe --all -mode video -media-dir <dir> -out <outdir>
+.\goffmpeg.exe --all -mode image -media-dir <dir> -out <outdir>
+
+# 打印动态库版本后退出
+.\goffmpeg.exe -version
 ```
+
+`--all` 会递归遍历 `-media-dir`，压缩目录下所有受支持的文件，而不是只挑
+最小的一个；`-mode` 用于筛选类型（`video`、`image` 或 `all`）。输出在
+`-out` 下保留相对目录结构，并自动跳过文件名以 `_compressed` 结尾的文件和
+输出目录本身，因此可以安全地重复运行。
+
+`-version` 会输出动态库路径、`av_version_info()` 返回的上游 FFmpeg 版本
+（例如 `n8.1.1`），以及 `avbuild_version_info()` 返回的整体构建版本；
+后者与 `build.zig.zon` 中的 `version` 保持同步。
 
 Linux / macOS：
 

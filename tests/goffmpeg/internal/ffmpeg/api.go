@@ -20,8 +20,9 @@ type API struct {
 	handle libHandle
 
 	// 诊断 / diagnostics
-	VersionInfo  func() string
-	LogSetLevel  func(int32)
+	VersionInfo      func() string
+	BuildVersionInfo func() string
+	LogSetLevel      func(int32)
 	StrErrorFn   func(int32, unsafe.Pointer, uintptr) int32
 	GetCodecName func(int32) string
 
@@ -142,6 +143,13 @@ func Open(path string) (*API, error) {
 		}
 		purego.RegisterFunc(b.fn, addr)
 	}
+
+	// avbuild_version_info 是本仓库新增的可选符号，旧 DLL 可能没有。
+	// avbuild_version_info is a repository-specific optional symbol that older
+	// DLLs may not export.
+	if addr, err := lookupSymbol(h, "avbuild_version_info"); err == nil {
+		purego.RegisterFunc(&a.BuildVersionInfo, addr)
+	}
 	return a, nil
 }
 
@@ -176,4 +184,13 @@ func (a *API) Version() string {
 		return "unknown"
 	}
 	return a.VersionInfo()
+}
+
+// BuildVersion 返回构建包的整体版本（与 build.zig.zon 同步）。
+// BuildVersion returns the package build version synced with build.zig.zon.
+func (a *API) BuildVersion() string {
+	if a.BuildVersionInfo == nil {
+		return "unknown"
+	}
+	return a.BuildVersionInfo()
 }

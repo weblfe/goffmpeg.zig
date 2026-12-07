@@ -37,6 +37,7 @@ func main() {
 	var (
 		dllPath  = flag.String("dll", "", "动态库路径 / path to the shared library")
 		mode     = flag.String("mode", "all", "运行模式：video | image | all")
+		allFiles = flag.Bool("all", false, "压缩素材目录下所有图片/视频 / compress every media file in the directory")
 		videoIn  = flag.String("video", "", "指定 MP4 输入文件 / explicit MP4 input")
 		imageIn  = flag.String("image", "", "指定图片输入文件 / explicit image input")
 		mediaDir = flag.String("media-dir", "", "测试素材目录 / test media directory")
@@ -46,6 +47,7 @@ func main() {
 		quality  = flag.Int("quality", 8, "JPEG 质量 1..31，越小越清晰 / MJPEG quality")
 		pngLevel = flag.Int("png-level", 9, "PNG 压缩级别 0..9，越大压缩越强 / PNG zlib level")
 		logLevel = flag.Int("log-level", 24, "FFmpeg 日志级别（24=warning, 32=info）")
+		showVer  = flag.Bool("version", false, "打印动态库版本后退出 / print library version and exit")
 	)
 	flag.Parse()
 
@@ -62,8 +64,16 @@ func main() {
 	defer api.Close()
 	api.LogSetLevel(int32(*logLevel))
 
+	if *showVer {
+		fmt.Printf("library    : %s\n", dll)
+		fmt.Printf("ffmpeg     : %s\n", api.Version())
+		fmt.Printf("build      : %s\n", api.BuildVersion())
+		return
+	}
+
 	fmt.Printf("library    : %s\n", dll)
 	fmt.Printf("version    : %s\n", api.Version())
+	fmt.Printf("build      : %s\n", api.BuildVersion())
 
 	out := *outDir
 	if out == "" {
@@ -85,18 +95,25 @@ func main() {
 		media = defaultMediaDir
 	}
 
-	var failed bool
-	switch strings.ToLower(*mode) {
-	case "video":
-		failed = !runVideo(api, media, out, *videoIn, *bitrate, *maxWidth)
-	case "image":
-		failed = !runImage(api, media, out, *imageIn, *quality, *pngLevel)
-	case "all":
-		videoOK := runVideo(api, media, out, *videoIn, *bitrate, *maxWidth)
-		imageOK := runImage(api, media, out, *imageIn, *quality, *pngLevel)
-		failed = !videoOK || !imageOK
-	default:
+	modeName := strings.ToLower(*mode)
+	if modeName != "video" && modeName != "image" && modeName != "all" {
 		fatalf("unknown -mode %q (want video, image or all)", *mode)
+	}
+
+	var failed bool
+	if *allFiles {
+		failed = !runAll(api, media, out, modeName, *bitrate, *maxWidth, *quality, *pngLevel)
+	} else {
+		switch modeName {
+		case "video":
+			failed = !runVideo(api, media, out, *videoIn, *bitrate, *maxWidth)
+		case "image":
+			failed = !runImage(api, media, out, *imageIn, *quality, *pngLevel)
+		case "all":
+			videoOK := runVideo(api, media, out, *videoIn, *bitrate, *maxWidth)
+			imageOK := runImage(api, media, out, *imageIn, *quality, *pngLevel)
+			failed = !videoOK || !imageOK
+		}
 	}
 
 	if failed {
@@ -168,6 +185,136 @@ func runImage(api *ffmpeg.API, mediaDir, outDir, input string, quality, pngLevel
 		ok = false
 	}
 	return ok
+}
+
+// runAll 遍历素材目录，压缩其中所有图片/视频；-mode 决定处理哪一类。
+// 输出保留相对目录结构，避免不同子目录的同名文件互相覆盖。
+//
+// runAll walks the media directory and compresses every image/video. -mode
+// selects which kind to handle, and outputs keep the relative directory layout
+// so same-named files in different subdirectories do not overwrite each other.
+func runAll(api *ffmpeg.API, mediaDir, outDir, mode string, bitrate int64, maxWidth, quality, pngLevel int) bool {
+	fmt.Printf("\n=== Directory compression ===\n")
+	fmt.Printf("source     : %s\n", mediaDir)
+	fmt.Printf("mode       : %s\n", mode)
+
+	files, err := collectMediaFiles(mediaDir, mode, outDir)
+	if err != nil {
+		fmt.Printf("FAIL: %v\n", err)
+		return false
+	}
+	if len(files) == 0 {
+		fmt.Printf("FAIL: no %s files found in %s\n", mode, mediaDir)
+		return false
+	}
+	fmt.Printf("files      : %d\n", len(files))
+
+	okCount, failCount := 0, 0
+	for i, input := range files {
+		rel, relErr := filepath.Rel(mediaDir, input)
+		if relErr != nil {
+			rel = filepath.Base(input)
+		}
+		destDir := filepath.Join(outDir, filepath.Dir(rel))
+		if mkErr := os.MkdirAll(destDir, 0o755); mkErr != nil {
+			fmt.Printf("\n[%d/%d] FAIL %s: create output dir: %v\n", i+1, len(files), filepath.ToSlash(rel), mkErr)
+			failCount++
+			continue
+		}
+
+		fmt.Printf("\n[%d/%d] %s\n", i+1, len(files), filepath.ToSlash(rel))
+		base := strings.TrimSuffix(filepath.Base(input), filepath.Ext(input))
+		if isVideoFile(input) {
+			output := filepath.Join(destDir, base+"_compressed.mp4")
+			res, vErr := api.CompressVideo(input, output, ffmpeg.VideoOptions{
+				Bitrate:  bitrate,
+				MaxWidth: maxWidth,
+			})
+			if vErr != nil {
+				fmt.Printf("FAIL: %v\n", vErr)
+				failCount++
+				continue
+			}
+			printVideoResult(res)
+		} else {
+			outExt := ".jpg"
+			if strings.EqualFold(filepath.Ext(input), ".png") {
+				outExt = ".png"
+			}
+			output := filepath.Join(destDir, base+"_compressed"+outExt)
+			res, iErr := api.CompressImage(input, output, ffmpeg.ImageOptions{
+				Quality:             quality,
+				PNGCompressionLevel: pngLevel,
+			})
+			if iErr != nil {
+				fmt.Printf("FAIL: %v\n", iErr)
+				failCount++
+				continue
+			}
+			printImageResult(res)
+		}
+		okCount++
+	}
+
+	fmt.Printf("\nsummary    : %d ok, %d failed, %d total\n", okCount, failCount, len(files))
+	return failCount == 0
+}
+
+// collectMediaFiles 递归收集素材目录下符合 mode 的视频/图片，跳过输出目录和
+// 已压缩产物。
+//
+// collectMediaFiles recursively collects videos/images matching mode, skipping
+// the output directory and already compressed results.
+func collectMediaFiles(dir, mode, outDir string) ([]string, error) {
+	absOut, _ := filepath.Abs(outDir)
+	var files []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if abs, aErr := filepath.Abs(p); aErr == nil && abs == absOut {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		name := strings.ToLower(d.Name())
+		if strings.Contains(name, "_compressed") || name == "generated_input.png" {
+			return nil
+		}
+		switch {
+		case mode != "image" && isVideoFile(name):
+			files = append(files, p)
+		case mode != "video" && isImageFile(name):
+			files = append(files, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk %q: %w", dir, err)
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// isVideoFile 返回路径是否为支持的视频输入格式。
+// isVideoFile reports whether path is a supported video input.
+func isVideoFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm":
+		return true
+	}
+	return false
+}
+
+// isImageFile 返回路径是否为支持的图片输入格式。
+// isImageFile reports whether path is a supported image input.
+func isImageFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".png":
+		return true
+	}
+	return false
 }
 
 // runOneImage 压缩单张图片，输出扩展名与输入格式保持一致。
