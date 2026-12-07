@@ -3,7 +3,7 @@
 
 AVBUILD_EXPORT const char avbuild_version[] = AVBUILD_VERSION;
 
-const char *avbuild_version_info(void)
+AVBUILD_EXPORT const char *avbuild_version_info(void)
 {
     return avbuild_version;
 }

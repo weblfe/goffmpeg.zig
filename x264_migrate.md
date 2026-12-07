@@ -109,6 +109,28 @@ go build -o goffmpeg.exe .\cmd\
     （8-bit、GPL、interlaced）。
 - 生成逻辑位于 `tools/zigdeps/internal/deps/gen_x264.go`。
 
+### 1.1 版本自适应规则
+
+生成器不再写死源文件列表，而是从 x264 源码树推导：
+
+| 内容 | 规则 |
+| --- | --- |
+| 包版本 | 读取 `x264.h` 的 `X264_BUILD`，生成 `0.<build>.0`（当前 `0.165.0`） |
+| 核心源文件 | 解析 `Makefile` 的 `SRCS` / `SRCS_X`，仅取 `common/`、`encoder/` 顶层 `.c`；`analyse.c` 内联的 `rdo.c`/`slicetype.c` 不会重复编译 |
+| x86 C 源 | 存在 `common/x86/mc-c.c`、`predict-c.c` 时自动加入 |
+| 汇编源 | 扫描 `common/x86/*.asm`，排除 `x86inc.asm`、`x86util.asm`、`*-32.asm`、`*-10.asm`、`sad16-a.asm` |
+| 版本字符串 | 若 `deps/x264` 是完整 git 仓库，使用 ` r<count> <sha>`；否则回退 `0.<build>.x` |
+| fingerprint | 低 32 位固定 id，高 32 位为 `CRC32("x264")`，与版本无关 |
+
+生成结果写入：
+
+- `deps/x264/x264_sources.zig`：`core`、`asm_sources`、`x86_c` 三个数组；
+- `deps/x264/build.zig`：只负责按目标编译这些数组；
+- `deps/x264/build.zig.zon`：版本与 fingerprint 由源码推导。
+
+升级 x264 时只需修改 commit 并重新执行
+`zigdeps fetch -root . -gen "x264@0.165.0"`，无需手改生成文件。
+
 ### 2. `build.zig`
 
 - 删除 `openh264_dep` 的 dependency / link / include path。
@@ -281,6 +303,9 @@ libopenh264   : False
 x264 包单独验证：Windows / Linux x86_64 与 macOS x86_64 的 asm 构建通过；
 aarch64 macOS 忽略 `asm-enabled`，C-only 构建通过。完整 FFmpeg DLL 目前只在
 Windows x86_64 上构建并运行测试。
+
+改为规则生成后重新核对：核心源文件 `30` 个、x86 汇编 `14` 个、x86 C 源
+`2` 个，与上游 Makefile 一致；Windows asm 版 DLL 构建成功并完成视频回归。
 
 HEVC→libx264、H.264→原生解码→libx264、JPEG/PNG 三条链路均通过。
 
